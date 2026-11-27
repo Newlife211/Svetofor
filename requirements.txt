@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+pydantic
+sqlalchemy
+alembic
+psycopg2-binary
+httpx
+python-dotenv
+aiogram>=3.13
+./vendor/pyaes-1.6.1-py3-none-any.whl
+pyrogram==2.0.106
+tgcrypto
+tzdata

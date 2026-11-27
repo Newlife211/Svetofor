@@ -1,0 +1,305 @@
+"""Модели БД (PostgreSQL через SQLAlchemy) и функции доступа к данным."""
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import (
+    Boolean, DateTime, Integer, String, Text, create_engine, select, update, func, text,
+)
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+from app import config
+
+logger = logging.getLogger("db")
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class Company(Base):
+    __tablename__ = "companies"
+    inn: Mapped[str] = mapped_column(String(12), primary_key=True)
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, server_default=func.now())
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    added_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Check(Base):
+    __tablename__ = "checks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    inn: Mapped[str] = mapped_column(String(12), index=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, server_default=func.now())
+    raw_response: Mapped[str | None] = mapped_column(Text, nullable=True)
+    color: Mapped[str] = mapped_column(String(16))  # green/yellow/red/unknown/timeout/error
+    blacklisted: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 0/1/None
+    company_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str | None] = mapped_column(String(64), nullable=True)  # manual/scheduled/single/api:<key_id>
+
+
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(Text)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    prefix: Mapped[str] = mapped_column(String(16))
+    daily_limit: Mapped[int] = mapped_column(Integer, default=50, server_default=text("50"))
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, server_default=func.now())
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+
+
+SUCCESS_COLORS = ("green", "yellow", "red", "unknown")
+
+_engine = None
+
+
+def get_engine():
+    global _engine
+    if _engine is None:
+        if not config.DATABASE_URL:
+            raise RuntimeError("DATABASE_URL не задан")
+        _engine = create_engine(config.DATABASE_URL, pool_size=3, max_overflow=2, pool_pre_ping=True)
+    return _engine
+
+
+async def run(fn, *args, **kwargs):
+    """Выполнить синхронную функцию БД в отдельном потоке."""
+    return await asyncio.to_thread(fn, *args, **kwargs)
+
+
+# ---------- companies ----------
+
+def add_company(inn: str, name: str | None, added_by: str | None) -> str:
+    with Session(get_engine()) as s, s.begin():
+        c = s.get(Company, inn)
+        if c is None:
+            s.add(Company(inn=inn, name=name, added_by=added_by, active=True))
+            return "added"
+        status = "exists" if c.active else "reactivated"
+        c.active = True
+        if name:
+            c.name = name
+        return status
+
+
+def remove_company(inn: str) -> bool:
+    with Session(get_engine()) as s, s.begin():
+        c = s.get(Company, inn)
+        if c is None or not c.active:
+            return False
+        c.active = False
+        return True
+
+
+def get_company(inn: str) -> dict | None:
+    with Session(get_engine()) as s:
+        c = s.get(Company, inn)
+        return _company_dict(c) if c else None
+
+
+def update_company_name_if_empty(inn: str, name: str | None) -> None:
+    if not name:
+        return
+    with Session(get_engine()) as s, s.begin():
+        c = s.get(Company, inn)
+        if c and not c.name:
+            c.name = name
+
+
+def _company_dict(c: Company) -> dict:
+    return {"inn": c.inn, "name": c.name, "added_at": c.added_at, "active": bool(c.active), "added_by": c.added_by}
+
+
+def list_companies(active_only: bool = True) -> list[dict]:
+    with Session(get_engine()) as s:
+        q = select(Company).order_by(Company.added_at, Company.inn)
+        if active_only:
+            q = q.where(Company.active.is_(True))
+        companies = [_company_dict(c) for c in s.scalars(q)]
+        for c in companies:
+            last = s.scalars(
+                select(Check).where(Check.inn == c["inn"]).order_by(Check.id.desc()).limit(1)
+            ).first()
+            c["last_check"] = _check_dict(last) if last else None
+        return companies
+
+
+# ---------- checks ----------
+
+def _check_dict(ch: Check) -> dict:
+    return {
+        "id": ch.id, "inn": ch.inn, "checked_at": ch.checked_at, "raw_response": ch.raw_response,
+        "color": ch.color, "blacklisted": ch.blacklisted, "company_name": ch.company_name,
+    }
+
+
+def get_last_successful_check(inn: str) -> dict | None:
+    with Session(get_engine()) as s:
+        ch = s.scalars(
+            select(Check).where(Check.inn == inn, Check.color.in_(SUCCESS_COLORS))
+            .order_by(Check.id.desc()).limit(1)
+        ).first()
+        return _check_dict(ch) if ch else None
+
+
+def save_check(inn: str, raw_response: str | None, color: str, blacklisted: int | None,
+               company_name: str | None, source: str | None = None) -> dict:
+    with Session(get_engine()) as s, s.begin():
+        ch = Check(inn=inn, raw_response=raw_response, color=color, blacklisted=blacklisted,
+                   company_name=company_name, checked_at=utcnow(), source=source)
+        s.add(ch)
+        s.flush()
+        return _check_dict(ch)
+
+
+def get_history(inn: str, limit: int = 10) -> list[dict]:
+    with Session(get_engine()) as s:
+        rows = s.scalars(select(Check).where(Check.inn == inn).order_by(Check.id.desc()).limit(limit))
+        return [_check_dict(r) for r in rows]
+
+
+# ---------- settings / locks ----------
+
+def get_setting(key: str, default: str = "") -> str:
+    with Session(get_engine()) as s:
+        st = s.get(Setting, key)
+        return st.value if st and st.value is not None else default
+
+
+def set_setting(key: str, value: str) -> None:
+    with Session(get_engine()) as s, s.begin():
+        stmt = pg_insert(Setting).values(key=key, value=value)
+        s.execute(stmt.on_conflict_do_update(index_elements=["key"], set_={"value": value}))
+
+
+def _ensure_setting(s: Session, key: str) -> None:
+    s.execute(pg_insert(Setting).values(key=key, value="").on_conflict_do_nothing(index_elements=["key"]))
+
+
+def try_acquire_run_lock(stale_minutes: int = 90) -> bool:
+    """Атомарно занять блокировку проверки (чтобы не было двух проверок одновременно)."""
+    now = utcnow()
+    stale = (now - timedelta(minutes=stale_minutes)).isoformat()
+    with Session(get_engine()) as s, s.begin():
+        _ensure_setting(s, "running_since")
+        res = s.execute(
+            update(Setting)
+            .where(Setting.key == "running_since")
+            .where((Setting.value == "") | (Setting.value < stale))
+            .values(value=now.isoformat())
+        )
+        return res.rowcount == 1
+
+
+def release_run_lock() -> None:
+    set_setting("running_since", "")
+
+
+def is_running() -> bool:
+    val = get_setting("running_since", "")
+    if not val:
+        return False
+    try:
+        return datetime.fromisoformat(val) > utcnow() - timedelta(minutes=90)
+    except ValueError:
+        return False
+
+
+def claim_daily_run(today: str) -> bool:
+    """Атомарно отметить, что ежедневная проверка за сегодня запущена."""
+    with Session(get_engine()) as s, s.begin():
+        _ensure_setting(s, "last_auto_run_date")
+        res = s.execute(
+            update(Setting)
+            .where(Setting.key == "last_auto_run_date", Setting.value != today)
+            .values(value=today)
+        )
+        return res.rowcount == 1
+
+
+def claim_slot(slot: str) -> bool:
+    """Атомарно отметить запуск слота расписания ('YYYY-MM-DD HH:MM'); False, если уже запускался."""
+    with Session(get_engine()) as s, s.begin():
+        _ensure_setting(s, "last_run_slot")
+        res = s.execute(
+            update(Setting)
+            .where(Setting.key == "last_run_slot", Setting.value < slot)
+            .values(value=slot)
+        )
+        return res.rowcount == 1
+
+
+def get_check(check_id: int) -> dict | None:
+    with Session(get_engine()) as s:
+        ch = s.get(Check, check_id)
+        return _check_dict(ch) if ch else None
+
+
+# ---------- API-ключи внешних сервисов ----------
+import hashlib as _hashlib
+import secrets as _secrets
+
+
+def _hash_key(key: str) -> str:
+    return _hashlib.sha256(key.encode()).hexdigest()
+
+
+def _key_dict(k: ApiKey) -> dict:
+    return {"id": k.id, "name": k.name, "prefix": k.prefix, "daily_limit": k.daily_limit,
+            "active": k.active, "created_at": k.created_at, "last_used_at": k.last_used_at}
+
+
+def create_api_key(name: str, daily_limit: int = 50) -> tuple[dict, str]:
+    """Создать ключ. Возвращает (данные, ключ в открытом виде — показывается один раз)."""
+    raw = "sv_" + _secrets.token_urlsafe(32)
+    with Session(get_engine()) as s, s.begin():
+        k = ApiKey(name=name, key_hash=_hash_key(raw), prefix=raw[:10], daily_limit=daily_limit,
+                   created_at=utcnow())
+        s.add(k)
+        s.flush()
+        return _key_dict(k), raw
+
+
+def list_api_keys() -> list[dict]:
+    with Session(get_engine()) as s:
+        return [_key_dict(k) for k in s.scalars(select(ApiKey).order_by(ApiKey.id))]
+
+
+def revoke_api_key(key_id: int) -> bool:
+    with Session(get_engine()) as s, s.begin():
+        k = s.get(ApiKey, key_id)
+        if not k or not k.active:
+            return False
+        k.active = False
+        return True
+
+
+def verify_api_key(raw: str) -> dict | None:
+    with Session(get_engine()) as s, s.begin():
+        k = s.scalars(select(ApiKey).where(ApiKey.key_hash == _hash_key(raw), ApiKey.active.is_(True))).first()
+        if not k:
+            return None
+        k.last_used_at = utcnow()
+        return _key_dict(k)
+
+
+def count_checks_since(since: datetime, source: str | None = None) -> int:
+    """Число реальных запросов к @Sveto4rus_bot (успешных или с ответом) с момента since (UTC)."""
+    with Session(get_engine()) as s:
+        q = select(func.count(Check.id)).where(Check.checked_at >= since, Check.color != "error")
+        if source:
+            q = q.where(Check.source == source)
+        return int(s.scalar(q) or 0)
