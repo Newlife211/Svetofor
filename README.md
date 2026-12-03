@@ -95,3 +95,11 @@ sh start.sh        # alembic upgrade head + uvicorn на порту $PORT (3000)
 Без Telegram приложение можно открыть для проверки: `http://localhost:3000/app?key=<CRON_API_KEY>`.
 
 Логи: `logs/monitor.log` (в продакшене, где файлы только для чтения, — `/tmp/logs/monitor.log` и логи платформы).
+
+## Развёртывание на VPS (Docker)
+`deploy/docker-compose.yml` — бот и PostgreSQL в Docker-проекте `svetofor`. Образ не собирается: контейнер
+на базе `python:3.11` при каждом старте берёт код из GitHub (ветка `REPO_BRANCH`, по умолчанию `main`),
+поэтому обновить бота — значит перезапустить проект. HTTPS даёт Caddy соседнего проекта `deploy`
+(сеть `deploy_default`): добавьте блок из `deploy/Caddyfile.snippet` в его Caddyfile и выполните
+`docker exec deploy-caddy-1 caddy reload --config /etc/caddy/Caddyfile`. Переменные окружения — в `.env` проекта.
+`Dockerfile` пригодится, если собирать образ самостоятельно.
