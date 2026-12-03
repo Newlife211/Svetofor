@@ -11,3 +11,4 @@ aiogram>=3.13
 pyrogram==2.0.106
 tgcrypto
 tzdata
+openpyxl

@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Светофор Монитор</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:var(--tg-theme-secondary-bg-color,#efeff4);
+  --card:var(--tg-theme-section-bg-color,var(--tg-theme-bg-color,#fff));
+  --text:var(--tg-theme-text-color,#111);
+  --hint:var(--tg-theme-hint-color,#8e8e93);
+  --sub:var(--tg-theme-subtitle-text-color,var(--hint));
+  --link:var(--tg-theme-link-color,#2481cc);
+  --accent:var(--tg-theme-accent-text-color,var(--link));
+  --btn:var(--tg-theme-button-color,#2481cc);
+  --btn-text:var(--tg-theme-button-text-color,#fff);
+  --danger:var(--tg-theme-destructive-text-color,#e53935);
+  --head:var(--tg-theme-section-header-text-color,var(--hint));
+  --sep:color-mix(in srgb,var(--hint) 22%,transparent);
+  --soft:color-mix(in srgb,var(--btn) 12%,transparent);
+  --green:#2fb35a;--yellow:#e6a800;--red:#e5383b;--grey:#9aa0a6;--blue:#3a8dde;
+  --r:14px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+button,input,textarea,select{font:inherit;color:inherit}
+#app{max-width:640px;margin:0 auto;padding:12px 12px 8px}
+h1{font-size:22px;margin:4px 4px 12px;letter-spacing:-.2px}
+h2{font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;color:var(--head);margin:20px 16px 7px}
+.card{background:var(--card);border-radius:var(--r);overflow:hidden}
+.pad{padding:14px 16px}
+.row{display:flex;align-items:center;gap:12px;padding:12px 16px;position:relative;min-height:48px}
+.row+.row:before{content:"";position:absolute;top:0;left:16px;right:0;border-top:1px solid var(--sep)}
+.row.tap{cursor:pointer}.row.tap:active{background:var(--soft)}
+.grow{flex:1;min-width:0}
+.title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.muted{color:var(--hint);font-size:13px}
+.small{font-size:13px}
+.right{margin-left:auto;text-align:right}
+.chev{color:var(--hint);font-size:18px;margin-left:4px}
+.dot{width:12px;height:12px;border-radius:50%;flex:none;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 18%,transparent)}
+.c-green{color:var(--green)}.c-yellow{color:var(--yellow)}.c-red{color:var(--red)}.c-unknown,.c-never{color:var(--grey)}.c-timeout,.c-error{color:var(--blue)}
+.bg-green{background:var(--green)}.bg-yellow{background:var(--yellow)}.bg-red{background:var(--red)}.bg-unknown,.bg-never{background:var(--grey)}.bg-timeout,.bg-error{background:var(--blue)}
+.badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:20px;background:var(--soft);color:var(--accent);vertical-align:middle;white-space:nowrap}
+.badge.red{background:color-mix(in srgb,var(--red) 15%,transparent);color:var(--red)}
+.badge.green{background:color-mix(in srgb,var(--green) 15%,transparent);color:var(--green)}
+.badge.grey{background:color-mix(in srgb,var(--grey) 18%,transparent);color:var(--hint)}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border:0;border-radius:12px;padding:13px 16px;font-weight:600;background:var(--btn);color:var(--btn-text);cursor:pointer}
+.btn:active{opacity:.8}.btn[disabled]{opacity:.5;pointer-events:none}
+.btn.sec{background:var(--soft);color:var(--accent)}
+.btn.danger{background:color-mix(in srgb,var(--danger) 12%,transparent);color:var(--danger)}
+.btn.sm{width:auto;padding:8px 13px;font-size:14px;border-radius:10px}
+.btns{display:flex;gap:8px}.btns>*{flex:1}
+.link{color:var(--link);background:none;border:0;padding:0;cursor:pointer;font-weight:500}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{background:var(--card);border-radius:var(--r);padding:12px;cursor:pointer;position:relative}
+.stat:active{opacity:.8}
+.stat b{display:block;font-size:26px;line-height:1.1;font-weight:700;letter-spacing:-.5px}
+.stat span{font-size:12px;color:var(--hint)}
+.stat .dot{position:absolute;top:13px;right:12px;width:9px;height:9px}
+.hero{background:linear-gradient(135deg,color-mix(in srgb,var(--btn) 92%,#000),var(--btn));color:var(--btn-text);border-radius:18px;padding:16px;margin-bottom:12px}
+.hero .muted{color:color-mix(in srgb,var(--btn-text) 75%,transparent)}
+.hero .btn{background:var(--btn-text);color:var(--btn);margin-top:12px}
+.lights{display:flex;gap:5px;margin-bottom:8px}.lights i{width:10px;height:10px;border-radius:50%;opacity:.95}
+.progress{height:8px;border-radius:8px;background:color-mix(in srgb,var(--hint) 22%,transparent);overflow:hidden;margin-top:8px}
+.progress>div{height:100%;border-radius:8px;background:var(--btn);transition:width .4s}
+.hero .progress{background:color-mix(in srgb,var(--btn-text) 25%,transparent)}.hero .progress>div{background:var(--btn-text)}
+.warn{background:color-mix(in srgb,var(--yellow) 16%,var(--card));border-radius:var(--r);padding:12px 14px;font-size:14px;margin-bottom:10px}
+.alert{background:color-mix(in srgb,var(--red) 12%,var(--card));border-radius:var(--r);padding:12px 14px;font-size:14px;margin-bottom:10px;color:var(--text)}
+.search{display:flex;align-items:center;gap:8px;background:var(--card);border-radius:12px;padding:0 12px;margin-bottom:10px}
+.search input{flex:1;border:0;background:none;outline:none;padding:11px 0;min-width:0}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:0 2px 10px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:0;border-radius:20px;padding:7px 13px;background:var(--card);font-size:14px;cursor:pointer;white-space:nowrap}
+.chip.on{background:var(--btn);color:var(--btn-text)}
+.field{display:block;width:100%;border:1px solid var(--sep);background:var(--card);border-radius:12px;padding:11px 13px;outline:none}
+.field:focus{border-color:var(--btn)}
+textarea.field{min-height:150px;resize:vertical;font-family:ui-monospace,Menlo,monospace;font-size:14px}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.day{border:0;border-radius:10px;padding:10px 0;background:var(--soft);color:var(--accent);font-weight:600;cursor:pointer}
+.day.on{background:var(--btn);color:var(--btn-text)}
+.times{display:flex;flex-wrap:wrap;gap:8px}
+.time{display:flex;align-items:center;gap:6px;background:var(--btn);color:var(--btn-text);border-radius:10px;padding:8px 10px 8px 13px;font-weight:700;font-size:17px}
+.time button{border:0;background:color-mix(in srgb,var(--btn-text) 25%,transparent);color:var(--btn-text);border-radius:50%;width:22px;height:22px;cursor:pointer;line-height:1;padding:0}
+.switch{position:relative;width:51px;height:31px;flex:none}
+.switch input{opacity:0;width:0;height:0}
+.switch span{position:absolute;inset:0;border-radius:31px;background:color-mix(in srgb,var(--hint) 40%,transparent);transition:.2s;cursor:pointer}
+.switch span:before{content:"";position:absolute;width:27px;height:27px;left:2px;top:2px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.switch input:checked+span{background:var(--green)}
+.switch input:checked+span:before{transform:translateX(20px)}
+.radio{width:22px;height:22px;border-radius:50%;border:2px solid var(--sep);flex:none;display:grid;place-items:center}
+.radio.on{border-color:var(--btn)}.radio.on:after{content:"";width:12px;height:12px;border-radius:50%;background:var(--btn)}
+pre.raw{white-space:pre-wrap;word-break:break-word;font:13px/1.45 ui-monospace,Menlo,monospace;margin:0;padding:14px 16px;max-height:360px;overflow:auto}
+.status-big{display:flex;align-items:center;gap:14px}
+.status-big .dot{width:22px;height:22px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px}
+.kv dt{color:var(--hint)}.kv dd{margin:0}
+.empty{text-align:center;color:var(--hint);padding:36px 20px}
+.empty .ico{font-size:40px;margin-bottom:8px}
+.skel{height:60px;border-radius:var(--r);margin-bottom:8px;background:linear-gradient(90deg,var(--card) 25%,color-mix(in srgb,var(--card) 80%,var(--hint)) 50%,var(--card) 75%);background-size:200% 100%;animation:sk 1.2s infinite}
+@keyframes sk{to{background-position:-200% 0}}
+nav{position:fixed;left:0;right:0;bottom:0;background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--sep);display:flex;padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:10}
+nav button{flex:1;border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;color:var(--hint);cursor:pointer;padding:4px 0}
+nav button svg{width:25px;height:25px}
+nav button.on{color:var(--btn)}
+.fab{position:fixed;right:16px;bottom:calc(84px + env(safe-area-inset-bottom));width:54px;height:54px;border-radius:50%;border:0;background:var(--btn);color:var(--btn-text);font-size:30px;line-height:1;box-shadow:0 6px 18px color-mix(in srgb,var(--btn) 45%,transparent);cursor:pointer;z-index:9}
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:20;display:flex;align-items:flex-end;justify-content:center;animation:fade .15s}
+.sheet{background:var(--bg);width:100%;max-width:640px;border-radius:18px 18px 0 0;padding:8px 14px calc(16px + env(safe-area-inset-bottom));max-height:88vh;overflow:auto;animation:up .2s}
+.sheet .grab{width:38px;height:5px;border-radius:3px;background:var(--sep);margin:2px auto 12px}
+.sheet h3{margin:0 4px 12px;font-size:18px}
+@keyframes up{from{transform:translateY(40px);opacity:.5}}@keyframes fade{from{opacity:0}}
+#toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(30,30,30,.92);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:30;max-width:90%;text-align:center;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+.mt{margin-top:10px}.mt2{margin-top:16px}.mb{margin-bottom:10px}
+.copy{cursor:pointer;border-bottom:1px dashed var(--hint)}
+.seg{display:flex;background:var(--soft);border-radius:10px;padding:3px}
+.seg button{flex:1;border:0;background:none;padding:7px;border-radius:8px;font-weight:600;color:var(--accent);cursor:pointer}
+.seg button.on{background:var(--card);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.keybox{font:13px ui-monospace,Menlo,monospace;word-break:break-all;background:var(--card);padding:12px;border-radius:10px;border:1px dashed var(--btn)}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<nav id="nav"></nav>
+<div id="toast"></div>
+<script>
+"use strict";
+const tg = window.Telegram && window.Telegram.WebApp;
+const params = new URLSearchParams(location.search);
+const DEV_KEY = params.get("key") || sessionStorage.getItem("sv_key") || "";
+if (params.get("key")) sessionStorage.setItem("sv_key", params.get("key"));
+const IN_TG = !!(tg && tg.initData);
+
+const S = { tab: "home", stack: [], me: null, dash: null, companies: null, filter: "all", q: "",
+  sched: null, draft: null, runs: null, keys: null, card: {}, run: {}, poll: null, checking: {} };
+
+const COLORS = { green: "Зелёный", yellow: "Жёлтый", red: "Красный", unknown: "Не определён",
+  timeout: "Нет ответа", error: "Ошибка", never: "Не проверялась" };
+const DAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+const TRIG = { scheduled: "по расписанию", manual: "вручную" };
+const RUN_ST = { ok: ["готово", "green"], partial: ["частично", ""], error: ["ошибка", "red"],
+  running: ["идёт", ""], interrupted: ["прервана", "grey"] };
+const MODES = [["full", "Полный отчёт", "Все компании с ответом бота"],
+  ["changes", "Только изменения", "Компании, где что-то поменялось или требует внимания"],
+  ["summary", "Только сводка", "Короткий итог: сколько зелёных, жёлтых, красных"]];
+
+// ---------- утилиты ----------
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtDT = (iso) => iso ? new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(iso)).replace(",", "") : "—";
+const fmtShort = (iso) => { if (!iso) return "—"; const d = new Date(iso), now = new Date();
+  const f = (o) => new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", ...o }).format(d);
+  const day = f({ day: "2-digit", month: "2-digit", year: "numeric" });
+  const today = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "numeric" }).format(now);
+  return (day === today ? "сегодня" : f({ day: "numeric", month: "short" })) + " " + f({ hour: "2-digit", minute: "2-digit" }); };
+const plural = (n, a, b, c) => { const m = n % 10, h = n % 100; return n + " " + (m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 10 || h >= 20) ? b : c); };
+const todayMSK = (shift = 0) => { const d = new Date(Date.now() + shift * 864e5);
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow" }).format(d); };
+const haptic = (t = "light") => { try { t === "ok" || t === "error" || t === "warning" ? tg.HapticFeedback.notificationOccurred(t === "ok" ? "success" : t) : tg.HapticFeedback.impactOccurred(t); } catch (e) {} };
+let toastT;
+function toast(msg, kind) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove("show"), 2600); if (kind) haptic(kind); }
+const dot = (c) => `<span class="dot bg-${esc(c)} c-${esc(c)}"></span>`;
+const colorOf = (c) => c.last_check ? c.last_check.color : "never";
+const blBadge = (v) => v === 1 ? '<span class="badge red">ЦБ: НАЙДЕНА</span>' : "";
+const tgVer = (v) => tg && tg.isVersionAtLeast && tg.isVersionAtLeast(v);
+
+async function api(path, opts = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (IN_TG) headers.Authorization = "tma " + tg.initData; else if (DEV_KEY) headers["X-API-Key"] = DEV_KEY;
+  const res = await fetch("/api/app" + path, { method: opts.method || "GET", headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  let data = null; try { data = await res.json(); } catch (e) {}
+  if (!res.ok) { const d = data && data.detail; const msg = typeof d === "string" ? d : Array.isArray(d) ? (d[0] && d[0].msg) || "Ошибка" : "Ошибка " + res.status;
+    const err = new Error(msg); err.status = res.status; throw err; }
+  return data;
+}
+function confirmDlg(text) {
+  return new Promise((ok) => { if (IN_TG && tgVer("6.2")) tg.showConfirm(text, ok); else ok(window.confirm(text)); });
+}
+function sheet(html, onMount) {
+  closeSheet(); const o = document.createElement("div"); o.className = "overlay"; o.id = "overlay";
+  o.innerHTML = `<div class="sheet"><div class="grab"></div>${html}</div>`;
+  o.addEventListener("click", (e) => { if (e.target === o) closeSheet(); });
+  document.body.appendChild(o); if (onMount) onMount(o); updateBack();
+}
+function closeSheet() { const o = $("#overlay"); if (o) o.remove(); updateBack(); }
+function copy(text) { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast("Скопировано", "light"), () => toast(text)); }
+
+// ---------- навигация ----------
+const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+  companies: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h3M8 11h3M8 15h3M13 7h3M13 11h3M13 15h3"/>',
+  schedule: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  reports: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 17v-3M12 17v-6M16 17v-2"/>',
+  more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+};
+const TABS = [["home", "Главная"], ["companies", "Компании"], ["schedule", "Расписание"], ["reports", "Отчёты"], ["more", "Ещё"]];
+function renderNav() {
+  $("#nav").innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? "on" : ""}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>${l}</button>`).join("");
+}
+function go(tab) { if (tab === S.tab && !S.stack.length) { window.scrollTo({ top: 0, behavior: "smooth" }); return; }
+  S.tab = tab; S.stack = []; haptic("light"); render(true); }
+function push(view, arg) { S.stack.push({ view, arg }); render(true); }
+function back() { if ($("#overlay")) return closeSheet(); S.stack.pop(); render(true); }
+function updateBack() { if (!IN_TG) return; (S.stack.length || $("#overlay")) ? tg.BackButton.show() : tg.BackButton.hide(); }
+
+function render(scrollTop) {
+  const top = S.stack[S.stack.length - 1];
+  const view = top ? top.view : S.tab;
+  const fn = VIEWS[view];
+  $("#app").innerHTML = fn.html(top && top.arg);
+  if (fn.mount) fn.mount(top && top.arg);
+  renderNav(); updateBack();
+  if (scrollTop) window.scrollTo(0, 0);
+  const missing = fn.missing ? fn.missing(top && top.arg) : false;
+  if (fn.load && !fn._loading && (scrollTop || missing)) { fn._loading = true; fn.load(top && top.arg).catch(showErr).finally(() => { fn._loading = false; }); }
+}
+function rerender() { const y = window.scrollY; render(false); window.scrollTo(0, y); }
+function showErr(e) { if (e.status === 401 || e.status === 403) { S.fatal = e.message; renderFatal(); } else toast(e.message || "Ошибка сети", "error"); }
+function renderFatal() { $("#nav").innerHTML = ""; $("#app").innerHTML = `<div class="empty" style="padding-top:80px"><div class="ico">🔒</div>
+  <div class="title" style="white-space:normal">${esc(S.fatal)}</div><div class="muted mt">Приложение доступно участникам рабочей группы.</div></div>`; }
+const skel = (n = 3) => Array.from({ length: n }, () => '<div class="skel"></div>').join("");
+
+// ---------- опрос хода проверки ----------
+function ensurePolling() {
+  const active = (S.dash && S.dash.running) || Object.keys(S.checking).length;
+  if (active && !S.poll) S.poll = setInterval(pollTick, 3500);
+  if (!active && S.poll) { clearInterval(S.poll); S.poll = null; }
+}
+async function pollTick() {
+  try {
+    if (S.dash && S.dash.running) {
+      const cur = await api("/run/current");
+      if (!cur.running) { toast("Проверка завершена — отчёт отправлен в группу", "ok"); await refreshAll(); }
+      else { S.dash.current_run = cur.run; if (!S.stack.length && S.tab === "home") rerender(); }
+    }
+    for (const inn of Object.keys(S.checking)) {
+      const card = await api("/companies/" + inn);
+      if (card.history.length && card.history[0].id > S.checking[inn]) {
+        delete S.checking[inn]; S.card[inn] = card; S.companies = null; S.dash = null;
+        toast("Проверка " + inn + " готова", "ok"); rerender();
+      }
+    }
+  } catch (e) {}
+  ensurePolling();
+}
+async function refreshAll() { S.dash = await api("/dashboard"); S.companies = null; S.runs = null; rerender(); ensurePolling(); }
+
+// ---------- экраны ----------
+const VIEWS = {};
+
+VIEWS.home = {
+  missing: () => !S.dash,
+  html() {
+    const d = S.dash; const name = S.me ? esc(S.me.first_name || "") : "";
+    if (!d) return `<h1>Светофор Монитор</h1>${skel(4)}`;
+    const run = d.current_run; const pct = run && run.total ? Math.round(run.checked / run.total * 100) : 0;
+    const c = d.counts; const q = d.quota; const qPct = Math.min(100, Math.round(q.used / q.quota * 100));
+    const est = d.schedule.monthly_estimate;
+    let warns = "";
+    if (!d.user_client_configured) warns += `<div class="warn">⚠️ Не настроен аккаунт Telegram для запросов к боту «Светофор» — проверки не будут выполняться.</div>`;
+    if (!d.group_configured) warns += `<div class="warn">⚠️ Не задана рабочая группа (TELEGRAM_GROUP_ID) — отчёты будут приходить вам в личные сообщения.</div>`;
+    const hero = d.running ? `<div class="hero"><div class="lights"><i class="bg-red"></i><i class="bg-yellow"></i><i class="bg-green"></i></div>
+        <div class="title" style="font-size:18px">Идёт проверка…</div>
+        <div class="muted">${run ? `${run.checked} из ${run.total} компаний` : "подготовка"}</div>
+        <div class="progress"><div style="width:${pct}%"></div></div></div>`
+      : `<div class="hero"><div class="lights"><i class="bg-red"></i><i class="bg-yellow"></i><i class="bg-green"></i></div>
+        <div class="title" style="font-size:18px">${plural(d.total, "компания", "компании", "компаний")} в мониторинге</div>
+        <div class="muted">${d.schedule.enabled ? (d.schedule.next_run ? "Следующая автопроверка: " + esc(d.schedule.next_run) + " МСК" : "Автопроверка включена") : "⏸ Автопроверка на паузе"}</div>
+        <button class="btn" data-act="runAll" ${d.total ? "" : "disabled"}>▶ Проверить все сейчас</button></div>`;
+    const att = d.attention.length ? `<h2>Требуют внимания · ${d.attention.length}</h2><div class="card">${d.attention.slice(0, 8).map((a) => `
+        <div class="row tap" data-act="openCompany" data-arg="${a.inn}">${dot(a.last_check.color)}
+        <div class="grow"><div class="title">${esc(a.name || "ИНН " + a.inn)}</div><div class="muted">${a.reasons.map(esc).join(" · ")}</div></div><span class="chev">›</span></div>`).join("")}
+        ${d.attention.length > 8 ? `<div class="row tap" data-act="filterGo" data-arg="attention"><span class="link">Показать все</span></div>` : ""}</div>`
+      : d.total ? `<h2>Требуют внимания</h2><div class="card pad"><span class="c-green">✓</span> Всё спокойно: красных, изменений и записей в списках ЦБ нет.</div>` : "";
+    const lr = d.last_run;
+    return `<h1>${name ? "Здравствуйте, " + name : "Светофор Монитор"}</h1>${warns}${hero}
+      ${d.blacklisted ? `<div class="alert">🛑 <b>${plural(d.blacklisted, "компания найдена", "компании найдены", "компаний найдено")} в чёрных списках ЦБ</b> (115-ФЗ / 550-П). <button class="link" data-act="filterGo" data-arg="bl">Показать</button></div>` : ""}
+      <div class="stats">
+        <div class="stat" data-act="filterGo" data-arg="green">${dot("green")}<b>${c.green}</b><span>зелёных</span></div>
+        <div class="stat" data-act="filterGo" data-arg="yellow">${dot("yellow")}<b>${c.yellow}</b><span>жёлтых</span></div>
+        <div class="stat" data-act="filterGo" data-arg="red">${dot("red")}<b>${c.red}</b><span>красных</span></div>
+        <div class="stat" data-act="filterGo" data-arg="bl"><b class="${d.blacklisted ? "c-red" : ""}">${d.blacklisted}</b><span>в списках ЦБ</span></div>
+        <div class="stat" data-act="filterGo" data-arg="noanswer">${dot("timeout")}<b>${c.timeout + c.error + c.unknown}</b><span>без ответа</span></div>
+        <div class="stat" data-act="filterGo" data-arg="never">${dot("never")}<b>${c.never}</b><span>не проверялись</span></div>
+      </div>
+      ${att}
+      <h2>Лимит подписки «Светофора»</h2>
+      <div class="card pad"><div style="display:flex;justify-content:space-between"><span>Использовано в этом месяце</span><b>${q.used} / ${q.quota}</b></div>
+        <div class="progress"><div style="width:${qPct}%;${qPct > 85 ? "background:var(--red)" : ""}"></div></div>
+        <div class="muted mt">При текущем расписании ≈ ${est} запросов в месяц${est > q.quota ? ' — <b class="c-red">больше лимита</b>' : ""}.</div></div>
+      ${lr ? `<h2>Последняя проверка</h2><div class="card"><div class="row tap" data-act="openRun" data-arg="${lr.id}">
+        <div class="grow"><div class="title">${fmtDT(lr.started_at)} <span class="muted">${esc(TRIG[lr.trigger] || lr.trigger)}</span></div>
+        <div class="muted">${lr.checked} из ${lr.total} · внимание: ${lr.attention}${lr.blacklisted ? " · 🛑 ЦБ: " + lr.blacklisted : ""}</div></div><span class="chev">›</span></div></div>` : ""}`;
+  },
+  async load() { const [me, dash] = await Promise.all([S.me ? S.me : api("/me"), api("/dashboard")]); S.me = me; S.dash = dash; rerender(); ensurePolling(); },
+};
+
+function filtered() {
+  const q = S.q.trim().toLowerCase(); let list = S.companies || [];
+  const f = S.filter;
+  const attInns = new Set(((S.dash && S.dash.attention) || []).map((a) => a.inn));
+  list = list.filter((c) => {
+    const col = colorOf(c);
+    if (f === "attention" && !attInns.has(c.inn)) return false;
+    if (["green", "yellow", "red", "never"].includes(f) && col !== f) return false;
+    if (f === "bl" && !(c.last_check && c.last_check.blacklisted === 1)) return false;
+    if (f === "noanswer" && !["timeout", "error", "unknown"].includes(col)) return false;
+    if (q && !(c.inn.includes(q) || (c.name || "").toLowerCase().includes(q))) return false;
+    return true;
+  });
+  return list;
+}
+VIEWS.companies = {
+  missing: () => !S.companies,
+  html() {
+    if (!S.companies) return `<h1>Компании</h1>${skel(6)}`;
+    const list = filtered(); const all = S.companies;
+    const chips = [["all", "Все " + all.length], ["attention", "⚠️ Внимание"], ["red", "🔴 Красные"], ["yellow", "🟡 Жёлтые"], ["green", "🟢 Зелёные"], ["bl", "🛑 ЦБ"], ["noanswer", "Без ответа"], ["never", "Не проверялись"]];
+    const qInn = S.q.trim(); const isInn = /^(\d{10}|\d{12})$/.test(qInn) && !all.some((c) => c.inn === qInn);
+    return `<h1>Компании</h1>
+      <div class="search"><span class="muted">🔍</span><input id="q" placeholder="Название или ИНН" value="${esc(S.q)}" inputmode="search" autocomplete="off">${S.q ? '<button class="link" data-act="clearQ">✕</button>' : ""}</div>
+      <div class="chips">${chips.map(([k, l]) => `<button class="chip ${S.filter === k ? "on" : ""}" data-act="filter" data-arg="${k}">${l}</button>`).join("")}</div>
+      ${isInn ? `<div class="card pad mb"><div class="title">ИНН ${esc(qInn)} нет в списке</div><div class="muted">Можно проверить разово (расходует 1 запрос) или добавить в мониторинг.</div>
+        <div class="btns mt"><button class="btn sec sm" data-act="checkOne" data-arg="${esc(qInn)}">Проверить разово</button><button class="btn sm" data-act="quickAdd" data-arg="${esc(qInn)}">Добавить</button></div></div>` : ""}
+      ${list.length ? `<div class="card">${list.map((c) => { const l = c.last_check; const col = colorOf(c);
+        return `<div class="row tap" data-act="openCompany" data-arg="${c.inn}">${dot(col)}<div class="grow">
+          <div class="title">${esc(c.name || "Без названия")}</div>
+          <div class="muted">${c.inn} · ${l ? fmtShort(l.checked_at) : "не проверялась"} ${blBadge(l && l.blacklisted)}${S.checking[c.inn] ? ' <span class="badge">проверяется…</span>' : ""}</div></div><span class="chev">›</span></div>`; }).join("")}</div>`
+      : all.length ? `<div class="empty"><div class="ico">🔎</div>Ничего не найдено</div>`
+      : `<div class="empty"><div class="ico">📭</div><div class="title">Список пуст</div><div class="mt">Добавьте компании для ежедневной проверки</div><button class="btn mt2" data-act="openAdd">Добавить компании</button></div>`}
+      <button class="fab" data-act="openAdd" aria-label="Добавить">+</button>`;
+  },
+  mount() { const q = $("#q"); if (q) { q.addEventListener("input", (e) => { S.q = e.target.value; const pos = e.target.selectionStart; rerender(); const n = $("#q"); n.focus(); n.setSelectionRange(pos, pos); }); } },
+  async load() { const [list, dash] = await Promise.all([api("/companies"), S.dash ? S.dash : api("/dashboard")]); S.companies = list; S.dash = dash; rerender(); },
+};
+
+VIEWS.add = {
+  html() {
+    return `<h1>Добавить компании</h1>
+      <div class="card pad"><div class="muted mb">Одна или несколько компаний — каждая с новой строки. Название можно не указывать: оно подтянется из ответа «Светофора».</div>
+      <textarea id="addText" class="field" placeholder="7716947797 ООО Аксиома&#10;7734454730 ООО Руфен Строй"></textarea>
+      <div class="muted mt small">Поддерживается и формат «Название» на одной строке и «ИНН …» на следующей — можно вставить список из Excel или переписки.</div></div>
+      <div class="mt2"><button class="btn" data-act="doAdd" id="addBtn">Добавить</button></div><div id="addRes"></div>`;
+  },
+  mount() { setTimeout(() => { const t = $("#addText"); if (t) t.focus(); }, 150); },
+};
+
+VIEWS.company = {
+  missing: (inn) => !S.card[inn],
+  html(inn) {
+    const d = S.card[inn];
+    if (!d) return `<h1>ИНН ${esc(inn)}</h1>${skel(4)}`;
+    const l = d.last; const checking = S.checking[inn];
+    const status = l ? `<div class="status-big">${dot(l.color)}<div><div class="title" style="font-size:19px">${COLORS[l.color] || l.color}</div>
+        <div class="muted">Светофор ЗСК · ${fmtDT(l.checked_at)} МСК</div></div></div>` : `<div class="muted">Проверок ещё не было</div>`;
+    const info = l ? `<dl class="kv mt2">
+        <dt>Списки ЦБ</dt><dd>${l.blacklisted === 1 ? '<b class="c-red">НАЙДЕНА</b> (115-ФЗ / 550-П)' : l.blacklisted === 0 ? "не найдена" : "не определено"}</dd>
+        ${l.refusals_count ? `<dt>Отказов</dt><dd><b class="c-red">${l.refusals_count}</b>${l.refusals[0] && l.refusals[0].date ? ", последний " + esc(l.refusals.map((r) => r.date).filter(Boolean).sort((a, b) => a.split(".").reverse().join() < b.split(".").reverse().join() ? 1 : -1)[0]) : ""}</dd>` : ""}
+        ${l.risk_level ? `<dt>Уровень риска</dt><dd>${esc(l.risk_level)}</dd>` : ""}
+        ${l.main_risk ? `<dt>Главный риск</dt><dd>${esc(l.main_risk)}</dd>` : ""}
+        ${d.changes.length ? `<dt>Изменения</dt><dd>${d.changes.map(esc).join("<br>")}</dd>` : ""}
+      </dl>${l.affiliates_warning ? `<div class="warn mt" style="margin-bottom:0">${esc(l.affiliates_warning)}</div>` : ""}` : "";
+    return `<h1 style="margin-bottom:2px">${esc(d.name || "Без названия")}</h1>
+      <div class="muted" style="margin:0 4px 12px">ИНН <span class="copy" data-act="copy" data-arg="${d.inn}">${d.inn}</span> ·
+        ${d.in_monitoring ? '<span class="badge green">в мониторинге</span>' : '<span class="badge grey">не в мониторинге</span>'}</div>
+      ${l && l.blacklisted === 1 ? `<div class="alert">🛑 <b>ВНИМАНИЕ!</b> Компания найдена в чёрных списках ЦБ.</div>` : ""}
+      <div class="card pad">${status}${info}</div>
+      <div class="btns mt">
+        <button class="btn" data-act="checkOne" data-arg="${d.inn}" ${checking ? "disabled" : ""}>${checking ? "⏳ Проверяется…" : "🔄 Проверить сейчас"}</button>
+        ${d.in_monitoring ? "" : `<button class="btn sec" data-act="quickAdd" data-arg="${d.inn}">➕ В мониторинг</button>`}
+      </div>
+      ${l && l.raw_response ? `<h2>Ответ «Светофора»</h2><div class="card"><pre class="raw">${esc(l.raw_response)}</pre></div>` : ""}
+      <h2>История проверок · ${d.history.length}</h2>
+      ${d.history.length ? `<div class="card">${d.history.map((h) => `<div class="row tap" data-act="openCheck" data-arg="${h.id}">${dot(h.color)}
+        <div class="grow"><div>${COLORS[h.color] || h.color} ${blBadge(h.blacklisted)}</div><div class="muted">${fmtDT(h.checked_at)} · ${esc({ scheduled: "по расписанию", manual: "вручную", single: "разовая", app: "из приложения" }[h.source] || h.source || "")}</div></div><span class="chev">›</span></div>`).join("")}</div>`
+        : `<div class="card pad muted">Пока пусто</div>`}
+      <h2>Действия</h2>
+      <div class="card">
+        <div class="row tap" data-act="download" data-arg='${esc(JSON.stringify({ kind: "company", inn: d.inn }))}'>📥<div class="grow">Скачать историю (Excel / CSV)</div><span class="chev">›</span></div>
+        ${d.in_monitoring ? `<div class="row tap" data-act="rename" data-arg="${d.inn}">✏️<div class="grow">Переименовать</div><span class="chev">›</span></div>
+        <div class="row tap" data-act="remove" data-arg="${d.inn}"><span>🗑</span><div class="grow" style="color:var(--danger)">Убрать из мониторинга</div></div>` : ""}
+      </div>`;
+  },
+  async load(inn) { S.card[inn] = await api("/companies/" + inn); rerender(); },
+};
+
+VIEWS.schedule = {
+  missing: () => !S.draft,
+  html() {
+    const d = S.draft;
+    if (!d) return `<h1>Расписание</h1>${skel(4)}`;
+    const s = S.sched; const dirty = JSON.stringify([d.times, d.days, d.enabled]) !== JSON.stringify([s.times, s.days, s.enabled]);
+    const total = (S.dash && S.dash.total) || 0; const est = Math.round(total * d.times.length * d.days.length * 30 / 7);
+    const quota = (S.dash && S.dash.quota && S.dash.quota.quota) || 500;
+    const mode = (S.dash && S.dash.report_mode) || "full";
+    return `<h1>Расписание</h1>
+      <div class="card"><div class="row"><div class="grow"><div class="title">Автопроверка</div><div class="muted">${d.enabled ? "Бот сам проверит весь список и пришлёт отчёт в группу" : "Выключена — работают только ручные проверки"}</div></div>
+        <label class="switch"><input type="checkbox" id="enabled" ${d.enabled ? "checked" : ""}><span></span></label></div></div>
+      <h2>Время проверки (МСК)</h2>
+      <div class="card pad"><div class="times">${d.times.map((t) => `<span class="time">${t}<button data-act="delTime" data-arg="${t}" aria-label="Удалить">×</button></span>`).join("") || '<span class="muted">Добавьте время</span>'}</div>
+        ${d.times.length < 6 ? `<div style="display:flex;gap:8px;margin-top:12px"><input type="time" id="newTime" class="field" value="09:00" style="flex:1"><button class="btn sm" data-act="addTime">Добавить</button></div>
+        <div class="chips" style="margin-top:10px;padding-bottom:0">${["08:00", "09:00", "12:00", "15:00", "18:00"].filter((t) => !d.times.includes(t)).map((t) => `<button class="chip" style="background:var(--soft);color:var(--accent)" data-act="presetTime" data-arg="${t}">+ ${t}</button>`).join("")}</div>` : '<div class="muted mt">Максимум 6 проверок в день</div>'}</div>
+      <h2>Дни недели</h2>
+      <div class="card pad"><div class="days">${DAYS.map((n, i) => `<button class="day ${d.days.includes(i) ? "on" : ""}" data-act="toggleDay" data-arg="${i}">${n}</button>`).join("")}</div>
+        <div class="seg mt">${[["all", "Ежедневно", [0, 1, 2, 3, 4, 5, 6]], ["wd", "Будни", [0, 1, 2, 3, 4]], ["we", "Выходные", [5, 6]]].map(([k, l, v]) => `<button class="${JSON.stringify(d.days) === JSON.stringify(v) ? "on" : ""}" data-act="presetDays" data-arg="${v.join(",")}">${l}</button>`).join("")}</div></div>
+      <div class="card pad mt"><div class="small">📨 ${d.enabled && d.times.length && d.days.length ? `Проверка будет запускаться <b>${d.days.length === 7 ? "каждый день" : d.days.map((i) => DAYS[i].toLowerCase()).join(", ")}</b> в <b>${d.times.join(", ")}</b> МСК.` : "Автопроверки не запланированы."}
+        ${!dirty && s.next_run && s.enabled ? `<br>➡️ Ближайшая: <b>${esc(s.next_run)}</b>` : ""}</div>
+        <div class="muted mt">≈ ${est} запросов в месяц при ${plural(total, "компании", "компаниях", "компаниях")} (лимит подписки — ${quota}).${est > quota ? ' <b class="c-red">Превышение лимита!</b>' : ""}</div></div>
+      <div class="mt2"><button class="btn" data-act="saveSched" ${dirty && d.times.length && d.days.length ? "" : "disabled"}>${dirty ? "Сохранить расписание" : "Сохранено ✓"}</button></div>
+      <h2>Что присылать в группу</h2>
+      <div class="card">${MODES.map(([k, l, h]) => `<div class="row tap" data-act="setMode" data-arg="${k}"><span class="radio ${mode === k ? "on" : ""}"></span><div class="grow"><div>${l}</div><div class="muted">${h}</div></div></div>`).join("")}</div>
+      <div class="muted small" style="margin:8px 16px">Тревоги о попадании в чёрные списки ЦБ и смене цвета приходят всегда, в любом режиме.</div>`;
+  },
+  mount() { const e = $("#enabled"); if (e) e.addEventListener("change", (ev) => { S.draft.enabled = ev.target.checked; haptic("light"); rerender(); }); },
+  async load() { const [s, dash] = await Promise.all([api("/schedule"), S.dash ? S.dash : api("/dashboard")]);
+    S.sched = s; S.dash = dash; S.draft = { times: [...s.times], days: [...s.days], enabled: s.enabled }; rerender(); },
+};
+
+VIEWS.reports = {
+  missing: () => !S.runs,
+  html() {
+    const runs = S.runs;
+    return `<h1>Отчёты</h1>
+      <div class="card">
+        <div class="row tap" data-act="download" data-arg='${esc(JSON.stringify({ kind: "current" }))}'><span style="font-size:22px">📋</span><div class="grow"><div class="title">Текущее состояние</div><div class="muted">Последний результат по каждой компании</div></div><span class="chev">›</span></div>
+        <div class="row tap" data-act="periodSheet"><span style="font-size:22px">📅</span><div class="grow"><div class="title">Проверки за период</div><div class="muted">Все проверки за выбранные даты</div></div><span class="chev">›</span></div>
+      </div>
+      <div class="muted small" style="margin:8px 16px">Файлы в Excel (с цветами и фильтрами) или CSV. Можно скачать или получить в чат с ботом.</div>
+      <h2>История проверок</h2>
+      ${!runs ? skel(4) : runs.length ? `<div class="card">${runs.map((r) => { const st = RUN_ST[r.status] || [r.status, ""];
+        return `<div class="row tap" data-act="openRun" data-arg="${r.id}"><div class="grow"><div class="title">${fmtDT(r.started_at)} <span class="badge ${st[1]}">${st[0]}</span></div>
+          <div class="muted">${esc(TRIG[r.trigger] || r.trigger)} · ${r.checked}/${r.total} · внимание: ${r.attention}${r.blacklisted ? ' · <span class="c-red">ЦБ: ' + r.blacklisted + "</span>" : ""}</div></div><span class="chev">›</span></div>`; }).join("")}
+        ${runs.length % 30 === 0 && runs.length ? '<div class="row tap" data-act="moreRuns"><span class="link">Показать ещё</span></div>' : ""}</div>`
+      : `<div class="card pad muted">Пока не было ни одной проверки всего списка. Старые проверки до обновления доступны в отчёте «за период».</div>`}`;
+  },
+  async load() { S.runs = await api("/runs"); rerender(); },
+};
+
+VIEWS.run = {
+  missing: (id) => !S.run[id],
+  html(id) {
+    const d = S.run[id];
+    if (!d) return `<h1>Проверка</h1>${skel(5)}`;
+    const r = d.run; const cnt = {}; d.items.forEach((i) => { cnt[i.color] = (cnt[i.color] || 0) + 1; });
+    const changed = d.items.filter((i) => i.changes.length && !/^(🆕|⏱)/.test(i.changes[0]));
+    return `<h1 style="margin-bottom:2px">Проверка №${r.id}</h1>
+      <div class="muted" style="margin:0 4px 12px">${fmtDT(r.started_at)} МСК · ${esc(TRIG[r.trigger] || r.trigger)}${r.started_by ? "" : ""}</div>
+      <div class="stats">
+        <div class="stat">${dot("green")}<b>${cnt.green || 0}</b><span>зелёных</span></div>
+        <div class="stat">${dot("yellow")}<b>${cnt.yellow || 0}</b><span>жёлтых</span></div>
+        <div class="stat">${dot("red")}<b>${cnt.red || 0}</b><span>красных</span></div></div>
+      <div class="card pad mt"><dl class="kv"><dt>Проверено</dt><dd>${r.checked} из ${r.total}</dd><dt>Требуют внимания</dt><dd>${r.attention}</dd>
+        <dt>В списках ЦБ</dt><dd>${r.blacklisted ? '<b class="c-red">' + r.blacklisted + "</b>" : 0}</dd><dt>С изменениями</dt><dd>${changed.length}</dd>
+        ${r.finished_at ? `<dt>Длительность</dt><dd>${Math.max(1, Math.round((new Date(r.finished_at) - new Date(r.started_at)) / 60000))} мин</dd>` : ""}</dl></div>
+      <div class="mt"><button class="btn" data-act="download" data-arg='${esc(JSON.stringify({ kind: "run", run_id: r.id }))}'>📥 Скачать отчёт</button></div>
+      <h2>Компании · ${d.items.length}</h2>
+      <div class="card">${d.items.map((i) => `<div class="row tap" data-act="openCompany" data-arg="${i.inn}">${dot(i.color)}<div class="grow">
+        <div class="title">${esc(i.name || "ИНН " + i.inn)} ${blBadge(i.blacklisted)}</div><div class="muted">${i.inn}${i.changes.length ? " · " + esc(i.changes.join("; ")) : " · без изменений"}</div></div><span class="chev">›</span></div>`).join("")}</div>`;
+  },
+  async load(id) { S.run[id] = await api("/runs/" + id); rerender(); },
+};
+
+VIEWS.more = {
+  missing: () => !S.dash || (S.me && S.me.is_admin && !S.keys),
+  html() {
+    const me = S.me; const d = S.dash;
+    return `<h1>Ещё</h1>
+      ${me ? `<div class="card"><div class="row"><div style="width:42px;height:42px;border-radius:50%;background:var(--btn);color:var(--btn-text);display:grid;place-items:center;font-weight:700;font-size:18px">${esc((me.first_name || "?")[0])}</div>
+        <div class="grow"><div class="title">${esc(me.first_name || "")}${me.username ? ' <span class="muted">@' + esc(me.username) + "</span>" : ""}</div><div class="muted">${me.is_admin ? "Администратор" : "Участник группы"}</div></div></div></div>` : ""}
+      <h2>Состояние сервиса</h2>
+      <div class="card">${d ? `
+        <div class="row"><div class="grow">Аккаунт для запросов к @${esc(me ? me.svetofor_bot : "")}</div><span>${d.user_client_configured ? "✅" : "⚠️"}</span></div>
+        <div class="row"><div class="grow">Рабочая группа для отчётов</div><span>${d.group_configured ? "✅" : "⚠️"}</span></div>
+        <div class="row"><div class="grow">Автопроверка</div><span class="muted">${d.schedule.enabled ? "включена" : "на паузе"}</span></div>
+        <div class="row"><div class="grow">Запросов в этом месяце</div><span class="muted">${d.quota.used} / ${d.quota.quota}</span></div>` : skel(2)}</div>
+      ${me && me.is_admin ? `<h2>API-ключи для внешних сервисов</h2>
+        <div class="card">${S.keys ? S.keys.map((k) => `<div class="row"><div class="grow"><div class="title">${esc(k.name)} ${k.active ? "" : '<span class="badge grey">отозван</span>'}</div>
+          <div class="muted">${esc(k.prefix)}… · лимит ${k.daily_limit || "∞"}/сутки · ${k.last_used_at ? "исп. " + fmtShort(k.last_used_at) : "не использовался"}</div></div>
+          ${k.active ? `<button class="btn danger sm" data-act="revokeKey" data-arg="${k.id}">Отозвать</button>` : ""}</div>`).join("") : ""}
+          <div class="row tap" data-act="newKey"><span class="link">+ Создать ключ</span></div></div>
+        <div class="muted small" style="margin:8px 16px">Ключ даёт доступ к <span class="copy" data-act="openDocs">API проверки</span> (POST /api/v1/check) для CRM и других систем.</div>` : ""}
+      <h2>Справка</h2>
+      <div class="card pad small">
+        <p style="margin-top:0"><b>Как это работает.</b> По расписанию бот отправляет ИНН из списка в @${esc(me ? me.svetofor_bot : "Sveto4rus_bot")} от имени служебного аккаунта, сравнивает ответы с прошлой проверкой и присылает отчёт в рабочую группу.</p>
+        <p><b>Цвета:</b> 🟢 зелёная зона ЗСК, 🟡 жёлтая, 🔴 красная. 🛑 — компания найдена в чёрных списках ЦБ (отказы по 115-ФЗ / 550-П).</p>
+        <p style="margin-bottom:0"><b>Команды в группе</b> тоже работают: /check, /inn ИНН, /add, /remove, /list, /settime, /setdays, /pause, /resume.</p>
+      </div>
+      <div class="mt2"><button class="btn sec" data-act="reload">Обновить данные</button></div>`;
+  },
+  async load() { if (!S.me) S.me = await api("/me"); if (!S.dash) S.dash = await api("/dashboard");
+    if (S.me.is_admin) S.keys = await api("/keys"); rerender(); },
+};
+
+// ---------- действия ----------
+const ACT = {
+  async runAll() {
+    const n = S.dash.total;
+    if (!(await confirmDlg(`Проверить ${plural(n, "компанию", "компании", "компаний")} сейчас? Это израсходует ${n} из ${S.dash.quota.left} оставшихся запросов.`))) return;
+    try { const r = await api("/run", { method: "POST" }); toast(r.status === "started" ? "Проверка запущена" : "Проверка уже идёт", "ok");
+      S.dash = await api("/dashboard"); S.dash.running = true; rerender(); ensurePolling(); } catch (e) { showErr(e); }
+  },
+  filterGo(f) { S.filter = f; S.q = ""; S.tab = "companies"; S.stack = []; render(true); },
+  filter(f) { S.filter = f; haptic("light"); rerender(); },
+  clearQ() { S.q = ""; rerender(); },
+  openCompany(inn) { push("company", inn); },
+  openRun(id) { push("run", id); },
+  openAdd() { push("add"); },
+  copy(t) { copy(t); },
+  openDocs() { const u = location.origin + "/docs"; IN_TG ? tg.openLink(u) : window.open(u); },
+  reload() { S.dash = null; S.companies = null; S.runs = null; S.keys = null; S.card = {}; S.run = {}; render(true); },
+  async doAdd() {
+    const text = $("#addText").value.trim(); if (!text) return toast("Вставьте ИНН");
+    const btn = $("#addBtn"); btn.disabled = true;
+    try { const r = await api("/companies", { method: "POST", body: { text } });
+      haptic("ok"); S.companies = null; S.dash = null;
+      $("#addRes").innerHTML = `<h2>Результат</h2><div class="card">${r.results.map((x) => `<div class="row"><span>${{ added: "➕", reactivated: "♻️", exists: "ℹ️" }[x.result]}</span><div class="grow"><div class="title">${esc(x.name || x.inn)}</div><div class="muted">${x.inn} · ${{ added: "добавлена", reactivated: "возвращена в мониторинг", exists: "уже в списке" }[x.result]}</div></div></div>`).join("")}</div>
+        <div class="btns mt"><button class="btn sec" data-act="addMore">Добавить ещё</button><button class="btn" data-act="backToList">К списку</button></div>`;
+      $("#addText").value = ""; btn.disabled = false;
+      toast(`Добавлено: ${r.added}${r.reactivated ? ", возвращено: " + r.reactivated : ""}${r.exists ? ", уже были: " + r.exists : ""}`);
+    } catch (e) { btn.disabled = false; showErr(e); }
+  },
+  addMore() { $("#addRes").innerHTML = ""; $("#addText").focus(); },
+  backToList() { S.tab = "companies"; S.stack = []; render(true); },
+  async quickAdd(inn) {
+    try { await api("/companies", { method: "POST", body: { text: inn } }); toast("Добавлено в мониторинг", "ok");
+      S.companies = null; S.dash = null; S.q = ""; delete S.card[inn]; rerender(); } catch (e) { showErr(e); }
+  },
+  async checkOne(inn) {
+    const left = S.dash ? S.dash.quota.left : null;
+    if (!(await confirmDlg(`Проверить ИНН ${inn} сейчас?${left !== null ? ` Израсходуется 1 запрос (осталось ${left}).` : ""}`))) return;
+    try { const r = await api(`/companies/${inn}/check`, { method: "POST" }); S.checking[inn] = r.after_id;
+      toast(r.queued ? "Встанет в очередь после текущей проверки" : "Проверка запущена, обычно 10–30 секунд", "ok");
+      if (!S.stack.length || S.stack[S.stack.length - 1].view !== "company") push("company", inn); else rerender();
+      ensurePolling(); } catch (e) { showErr(e); }
+  },
+  async remove(inn) {
+    const name = (S.card[inn] && S.card[inn].name) || inn;
+    if (!(await confirmDlg(`Убрать «${name}» из мониторинга? История проверок сохранится.`))) return;
+    try { await api("/companies/" + inn, { method: "DELETE" }); toast("Компания убрана", "ok");
+      S.companies = null; S.dash = null; delete S.card[inn]; back(); } catch (e) { showErr(e); }
+  },
+  rename(inn) {
+    const cur = (S.card[inn] && (S.card[inn].own_name || S.card[inn].name)) || "";
+    sheet(`<h3>Название компании</h3><input id="newName" class="field" value="${esc(cur)}" maxlength="300" placeholder="ООО «Ромашка»">
+      <div class="muted small mt">Если оставить пустым, будет показано название из ответа «Светофора».</div>
+      <div class="mt2"><button class="btn" id="saveName">Сохранить</button></div>`, (o) => {
+      const i = $("#newName", o); i.focus();
+      $("#saveName", o).onclick = async () => { try { await api("/companies/" + inn, { method: "PATCH", body: { name: i.value } });
+        closeSheet(); toast("Сохранено", "ok"); S.companies = null; await VIEWS.company.load(inn); } catch (e) { showErr(e); } };
+    });
+  },
+  async openCheck(id) {
+    try { const c = await api("/checks/" + id);
+      sheet(`<h3>${dot(c.color)} ${COLORS[c.color] || c.color}</h3><div class="muted" style="margin:-6px 4px 10px">${fmtDT(c.checked_at)} МСК · ЦБ: ${c.blacklisted === 1 ? '<b class="c-red">НАЙДЕНА</b>' : c.blacklisted === 0 ? "не найдена" : "—"}</div>
+        <div class="card"><pre class="raw" style="max-height:60vh">${esc(c.raw_response || "Ответ не сохранён (нет ответа от бота)")}</pre></div>`);
+    } catch (e) { showErr(e); }
+  },
+  // --- расписание ---
+  addTime() { const v = $("#newTime").value; if (!/^\d{2}:\d{2}$/.test(v)) return toast("Укажите время");
+    if (!S.draft.times.includes(v)) S.draft.times = [...S.draft.times, v].sort(); haptic("light"); rerender(); },
+  presetTime(t) { if (!S.draft.times.includes(t) && S.draft.times.length < 6) S.draft.times = [...S.draft.times, t].sort(); haptic("light"); rerender(); },
+  delTime(t) { S.draft.times = S.draft.times.filter((x) => x !== t); haptic("light"); rerender(); },
+  toggleDay(i) { i = +i; const d = S.draft.days; S.draft.days = d.includes(i) ? d.filter((x) => x !== i) : [...d, i].sort(); haptic("light"); rerender(); },
+  presetDays(v) { S.draft.days = v.split(",").map(Number); haptic("light"); rerender(); },
+  async saveSched() {
+    try { const s = await api("/schedule", { method: "PUT", body: S.draft }); S.sched = s; S.draft = { times: [...s.times], days: [...s.days], enabled: s.enabled };
+      if (S.dash) S.dash.schedule = s; toast(s.enabled && s.next_run ? "Сохранено. Ближайшая проверка: " + s.next_run : "Расписание сохранено", "ok"); rerender();
+    } catch (e) { showErr(e); }
+  },
+  async setMode(m) {
+    try { await api("/settings", { method: "PUT", body: { report_mode: m } }); if (S.dash) S.dash.report_mode = m; haptic("light"); rerender(); toast("Сохранено"); } catch (e) { showErr(e); }
+  },
+  // --- отчёты ---
+  async moreRuns() { const more = await api("/runs?offset=" + S.runs.length); S.runs = S.runs.concat(more); rerender(); },
+  periodSheet() {
+    let from = todayMSK(-6), to = todayMSK();
+    sheet(`<h3>Проверки за период</h3>
+      <div class="chips" style="padding-bottom:12px"><button class="chip on" data-p="7">7 дней</button><button class="chip" data-p="30">30 дней</button><button class="chip" data-p="month">Этот месяц</button><button class="chip" data-p="90">3 месяца</button></div>
+      <div style="display:flex;gap:8px"><label class="grow"><span class="muted small">С</span><input type="date" id="pf" class="field" value="${from}"></label>
+      <label class="grow"><span class="muted small">По</span><input type="date" id="pt" class="field" value="${to}"></label></div>
+      <div class="mt2"><button class="btn" id="pgo">Далее</button></div>`, (o) => {
+      o.querySelectorAll("[data-p]").forEach((b) => b.onclick = () => { o.querySelectorAll("[data-p]").forEach((x) => x.classList.remove("on")); b.classList.add("on");
+        const p = b.dataset.p; $("#pt", o).value = todayMSK(); $("#pf", o).value = p === "month" ? todayMSK().slice(0, 8) + "01" : todayMSK(-(+p - 1)); });
+      $("#pgo", o).onclick = () => downloadSheet({ kind: "period", date_from: $("#pf", o).value, date_to: $("#pt", o).value });
+    });
+  },
+  download(arg) { downloadSheet(JSON.parse(arg)); },
+  // --- ключи ---
+  newKey() {
+    sheet(`<h3>Новый API-ключ</h3><label><span class="muted small">Название сервиса</span><input id="kn" class="field" placeholder="CRM" maxlength="200"></label>
+      <label class="mt" style="display:block"><span class="muted small">Лимит новых проверок в сутки (0 — без лимита)</span><input id="kl" type="number" class="field" value="50" min="0" max="500"></label>
+      <div class="mt2"><button class="btn" id="kgo">Создать</button></div>`, (o) => {
+      $("#kn", o).focus();
+      $("#kgo", o).onclick = async () => { try { const k = await api("/keys", { method: "POST", body: { name: $("#kn", o).value || "Сервис", daily_limit: +$("#kl", o).value || 0 } });
+        S.keys = await api("/keys"); rerender();
+        sheet(`<h3>Ключ создан</h3><div class="muted mb">Скопируйте и сохраните — больше он показан не будет.</div><div class="keybox">${esc(k.api_key)}</div>
+          <div class="mt2"><button class="btn" id="kc">Скопировать</button></div>`, (o2) => { $("#kc", o2).onclick = () => copy(k.api_key); });
+      } catch (e) { showErr(e); } };
+    });
+  },
+  async revokeKey(id) {
+    if (!(await confirmDlg("Отозвать ключ? Сервис, который им пользуется, потеряет доступ."))) return;
+    try { await api("/keys/" + id, { method: "DELETE" }); S.keys = await api("/keys"); toast("Ключ отозван", "ok"); rerender(); } catch (e) { showErr(e); }
+  },
+};
+
+function downloadSheet(p) {
+  let fmt = "xlsx";
+  const canDl = IN_TG && tgVer("8.0") && typeof tg.downloadFile === "function";
+  sheet(`<h3>Скачать отчёт</h3>
+    <div class="seg mb"><button class="on" data-f="xlsx">Excel (.xlsx)</button><button data-f="csv">CSV</button></div>
+    <div class="card">
+      <div class="row tap" id="dSend"><span style="font-size:22px">💬</span><div class="grow"><div class="title">Прислать в Telegram</div><div class="muted">Бот отправит файл вам в личные сообщения</div></div></div>
+      <div class="row tap" id="dGet"><span style="font-size:22px">⬇️</span><div class="grow"><div class="title">Скачать файл</div><div class="muted">${canDl ? "Сохранить на устройство" : "Откроется ссылка на файл (действует 15 минут)"}</div></div></div>
+    </div>`, (o) => {
+    o.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => { fmt = b.dataset.f; o.querySelectorAll("[data-f]").forEach((x) => x.classList.toggle("on", x === b)); });
+    $("#dSend", o).onclick = async () => { const el = $("#dSend .muted", o); el.textContent = "Готовлю файл…";
+      try { const r = await api("/export/send", { method: "POST", body: { ...p, fmt } }); closeSheet(); toast("Файл отправлен в чат с ботом", "ok");
+      } catch (e) { el.textContent = "Бот отправит файл вам в личные сообщения"; showErr(e); } };
+    $("#dGet", o).onclick = async () => {
+      try { const r = await api("/export/link", { method: "POST", body: { ...p, fmt } }); closeSheet();
+        if (canDl) tg.downloadFile({ url: r.url, file_name: r.file_name }); else if (IN_TG) tg.openLink(r.url); else window.open(r.url);
+      } catch (e) { showErr(e); } };
+  });
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-tab]"); if (t) return go(t.dataset.tab);
+  const a = e.target.closest("[data-act]"); if (a && !a.closest("[disabled]")) { const fn = ACT[a.dataset.act]; if (fn) fn(a.dataset.arg); }
+});
+
+// ---------- старт ----------
+if (tg) { tg.ready(); tg.expand(); try { tg.BackButton.onClick(back); tg.setHeaderColor("secondary_bg_color"); tg.setBackgroundColor("secondary_bg_color"); } catch (e) {} }
+if (!IN_TG && !DEV_KEY) { S.fatal = "Откройте приложение из Telegram — через кнопку «Приложение» в чате с ботом."; renderFatal(); }
+else {
+  const sp = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
+  if (sp && /^\d{10,12}$/.test(sp)) { S.tab = "companies"; S.stack = [{ view: "company", arg: sp }]; }
+  render(true);
+  setInterval(() => { if (!document.hidden && !S.stack.length && S.tab === "home" && !$("#overlay")) VIEWS.home.load().catch(() => {}); }, 60000);
+}
+</script>
+</body>
+</html>
