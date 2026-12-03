@@ -68,6 +68,9 @@ h2{font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;c
 .progress{height:8px;border-radius:8px;background:color-mix(in srgb,var(--hint) 22%,transparent);overflow:hidden;margin-top:8px}
 .progress>div{height:100%;border-radius:8px;background:var(--btn);transition:width .4s}
 .hero .progress{background:color-mix(in srgb,var(--btn-text) 25%,transparent)}.hero .progress>div{background:var(--btn-text)}
+.progress.ind>div{width:35%;animation:ind 1.3s ease-in-out infinite}
+@keyframes ind{0%{margin-left:-35%}100%{margin-left:100%}}
+.qbox{display:flex;gap:8px}.qbox input{flex:1;min-width:0;font-size:17px;letter-spacing:.5px}
 .warn{background:color-mix(in srgb,var(--yellow) 16%,var(--card));border-radius:var(--r);padding:12px 14px;font-size:14px;margin-bottom:10px}
 .alert{background:color-mix(in srgb,var(--red) 12%,var(--card));border-radius:var(--r);padding:12px 14px;font-size:14px;margin-bottom:10px;color:var(--text)}
 .search{display:flex;align-items:center;gap:8px;background:var(--card);border-radius:12px;padding:0 12px;margin-bottom:10px}
@@ -135,7 +138,7 @@ if (params.get("key")) sessionStorage.setItem("sv_key", params.get("key"));
 const IN_TG = !!(tg && tg.initData);
 
 const S = { tab: "home", stack: [], me: null, dash: null, companies: null, filter: "all", q: "",
-  sched: null, draft: null, runs: null, keys: null, card: {}, run: {}, poll: null, checking: {} };
+  sched: null, draft: null, runs: null, keys: null, card: {}, run: {}, poll: null, checking: {}, quick: null, quickInput: "" };
 
 const COLORS = { green: "Зелёный", yellow: "Жёлтый", red: "Красный", unknown: "Не определён",
   timeout: "Нет ответа", error: "Ошибка", never: "Не проверялась" };
@@ -236,13 +239,16 @@ async function pollTick() {
     if (S.dash && S.dash.running) {
       const cur = await api("/run/current");
       if (!cur.running) { toast("Проверка завершена — отчёт отправлен в группу", "ok"); await refreshAll(); }
-      else { S.dash.current_run = cur.run; if (!S.stack.length && S.tab === "home") rerender(); }
+      else { S.dash.current_run = cur.run; if (!S.stack.length && S.tab === "home" && document.activeElement.tagName !== "INPUT") rerender(); }
     }
     for (const inn of Object.keys(S.checking)) {
       const card = await api("/companies/" + inn);
       if (card.history.length && card.history[0].id > S.checking[inn]) {
         delete S.checking[inn]; S.card[inn] = card; S.companies = null; S.dash = null;
+        if (S.quick && S.quick.inn === inn) S.quick.status = "done";
         toast("Проверка " + inn + " готова", "ok"); rerender();
+      } else if (S.quick && S.quick.inn === inn && S.quick.status === "checking" && Date.now() - S.quick.started > 11 * 60000) {
+        delete S.checking[inn]; S.quick.status = "failed"; rerender();
       }
     }
   } catch (e) {}
@@ -252,6 +258,43 @@ async function refreshAll() { S.dash = await api("/dashboard"); S.companies = nu
 
 // ---------- экраны ----------
 const VIEWS = {};
+
+// Быстрая проверка одного ИНН на главном экране
+function quickBlock() {
+  const q = S.quick;
+  const form = `<h2>Проверить компанию</h2><div class="card pad" style="margin-bottom:12px">
+    <div class="qbox"><input id="quickInn" class="field" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="ИНН: 10 или 12 цифр" value="${esc(S.quickInput)}" ${q && q.status === "checking" ? "disabled" : ""}>
+    <button class="btn sm" data-act="quickCheck" ${q && q.status === "checking" ? "disabled" : ""}>Проверить</button></div>
+    <div class="muted small mt">Разовая проверка через «Светофор», расходует 1 запрос. Компания не добавляется в список, пока вы сами не решите.</div>`;
+  if (!q) return form + "</div>";
+  if (q.status === "checking") return form + `<div class="mt2"><div class="title">⏳ Проверяю ИНН ${esc(q.inn)}…</div>
+    <div class="muted">${q.queued ? "Сейчас идёт проверка списка — запрос встанет в очередь" : "Обычно 10–30 секунд"}</div>
+    <div class="progress ind"><div></div></div></div></div>`;
+  if (q.status === "failed") return form + `<div class="mt2"><div class="title">❗ Не удалось получить ответ</div>
+    <div class="muted">«Светофор» не ответил на запрос по ИНН ${esc(q.inn)}. Попробуйте ещё раз позже.</div>
+    <div class="mt"><button class="link" data-act="quickClose">Закрыть</button></div></div></div>`;
+  const card = S.card[q.inn]; if (!card) return form + "</div>";
+  const h = card.history[0]; const full = card.last && card.last.id === h.id ? card.last : null;
+  const failed = ["timeout", "error"].includes(h.color);
+  const bl = h.blacklisted;
+  return form + `<div class="mt2" style="border-top:1px solid var(--sep);padding-top:14px">
+    ${bl === 1 ? '<div class="alert">🛑 <b>ВНИМАНИЕ!</b> Компания найдена в чёрных списках ЦБ (115-ФЗ / 550-П).</div>' : ""}
+    <div class="status-big">${dot(h.color)}<div class="grow"><div class="title" style="white-space:normal">${esc(card.name || "ИНН " + card.inn)}</div>
+      <div class="muted">ИНН ${esc(card.inn)} · ${COLORS[h.color] || h.color}</div></div></div>
+    ${failed ? `<div class="muted mt">«Светофор» не дал ответ. Можно повторить проверку чуть позже.</div>` : `<dl class="kv mt">
+      <dt>Светофор ЗСК</dt><dd>${COLORS[h.color] || h.color}</dd>
+      <dt>Списки ЦБ</dt><dd>${bl === 1 ? '<b class="c-red">НАЙДЕНА</b>' + (full && full.refusals_count ? ", отказов: " + full.refusals_count : "") : bl === 0 ? "не найдена" : "не определено"}</dd>
+      ${full && full.risk_level ? `<dt>Уровень риска</dt><dd>${esc(full.risk_level)}</dd>` : ""}
+      ${full && full.main_risk ? `<dt>Главный риск</dt><dd>${esc(full.main_risk)}</dd>` : ""}
+    </dl>${full && full.affiliates_warning ? `<div class="warn mt" style="margin-bottom:0">${esc(full.affiliates_warning)}</div>` : ""}`}
+    ${card.in_monitoring
+      ? `<div class="mt"><span class="badge green">✓ уже в вашем списке</span></div>
+         <div class="btns mt"><button class="btn sec" data-act="openCompany" data-arg="${card.inn}">Подробнее</button><button class="btn sec" data-act="quickClose">Готово</button></div>`
+      : `<div class="mt" style="font-weight:600">Добавить компанию в ваш список для ежедневной проверки?</div>
+         <div class="btns mt"><button class="btn" data-act="quickAddList" data-arg="${card.inn}">➕ Добавить в мои компании</button></div>
+         <div class="btns mt"><button class="btn sec sm" data-act="openCompany" data-arg="${card.inn}">Подробнее</button><button class="btn sec sm" data-act="quickClose">Не добавлять</button></div>`}
+  </div></div>`;
+}
 
 VIEWS.home = {
   missing: () => !S.dash,
@@ -278,7 +321,7 @@ VIEWS.home = {
         ${d.attention.length > 8 ? `<div class="row tap" data-act="filterGo" data-arg="attention"><span class="link">Показать все</span></div>` : ""}</div>`
       : d.total ? `<h2>Требуют внимания</h2><div class="card pad"><span class="c-green">✓</span> Всё спокойно: красных, изменений и записей в списках ЦБ нет.</div>` : "";
     const lr = d.last_run;
-    return `<h1>${name ? "Здравствуйте, " + name : "Светофор Монитор"}</h1>${warns}${hero}
+    return `<h1>${name ? "Здравствуйте, " + name : "Светофор Монитор"}</h1>${warns}${hero}${quickBlock()}
       ${d.blacklisted ? `<div class="alert">🛑 <b>${plural(d.blacklisted, "компания найдена", "компании найдены", "компаний найдено")} в чёрных списках ЦБ</b> (115-ФЗ / 550-П). <button class="link" data-act="filterGo" data-arg="bl">Показать</button></div>` : ""}
       <div class="stats">
         <div class="stat" data-act="filterGo" data-arg="green">${dot("green")}<b>${c.green}</b><span>зелёных</span></div>
@@ -296,6 +339,11 @@ VIEWS.home = {
       ${lr ? `<h2>Последняя проверка</h2><div class="card"><div class="row tap" data-act="openRun" data-arg="${lr.id}">
         <div class="grow"><div class="title">${fmtDT(lr.started_at)} <span class="muted">${esc(TRIG[lr.trigger] || lr.trigger)}</span></div>
         <div class="muted">${lr.checked} из ${lr.total} · внимание: ${lr.attention}${lr.blacklisted ? " · 🛑 ЦБ: " + lr.blacklisted : ""}</div></div><span class="chev">›</span></div></div>` : ""}`;
+  },
+  mount() {
+    const i = $("#quickInn"); if (!i) return;
+    i.addEventListener("input", (e) => { S.quickInput = e.target.value; });
+    i.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ACT.quickCheck(); } });
   },
   async load() { const [me, dash] = await Promise.all([S.me ? S.me : api("/me"), api("/dashboard")]); S.me = me; S.dash = dash; rerender(); ensurePolling(); },
 };
@@ -530,6 +578,26 @@ const ACT = {
     try { await api("/companies", { method: "POST", body: { text: inn } }); toast("Добавлено в мониторинг", "ok");
       S.companies = null; S.dash = null; S.q = ""; delete S.card[inn]; rerender(); } catch (e) { showErr(e); }
   },
+  async quickCheck() {
+    const raw = (($("#quickInn") || {}).value || S.quickInput || "").replace(/\D/g, "");
+    if (!/^(\d{10}|\d{12})$/.test(raw)) { toast("ИНН — это 10 или 12 цифр", "error"); return; }
+    if (S.quick && S.quick.status === "checking") return;
+    S.quickInput = raw; delete S.card[raw];
+    try {
+      const r = await api(`/companies/${raw}/check`, { method: "POST" });
+      S.checking[raw] = r.after_id;
+      S.quick = { inn: raw, status: "checking", queued: r.queued, started: Date.now() };
+      haptic("light"); rerender(); ensurePolling();
+    } catch (e) { showErr(e); }
+  },
+  async quickAddList(inn) {
+    try { await api("/companies", { method: "POST", body: { text: inn } });
+      if (S.card[inn]) S.card[inn].in_monitoring = true;
+      S.companies = null; toast("Компания добавлена в ваш список", "ok");
+      S.dash = await api("/dashboard"); rerender();
+    } catch (e) { showErr(e); }
+  },
+  quickClose() { S.quick = null; S.quickInput = ""; rerender(); },
   async checkOne(inn) {
     const left = S.dash ? S.dash.quota.left : null;
     if (!(await confirmDlg(`Проверить ИНН ${inn} сейчас?${left !== null ? ` Израсходуется 1 запрос (осталось ${left}).` : ""}`))) return;
@@ -641,7 +709,7 @@ else {
   const sp = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
   if (sp && /^\d{10,12}$/.test(sp)) { S.tab = "companies"; S.stack = [{ view: "company", arg: sp }]; }
   render(true);
-  setInterval(() => { if (!document.hidden && !S.stack.length && S.tab === "home" && !$("#overlay")) VIEWS.home.load().catch(() => {}); }, 60000);
+  setInterval(() => { if (!document.hidden && !S.stack.length && S.tab === "home" && !$("#overlay") && document.activeElement.tagName !== "INPUT") VIEWS.home.load().catch(() => {}); }, 60000);
 }
 </script>
 </body>
