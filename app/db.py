@@ -40,7 +40,23 @@ class Check(Base):
     color: Mapped[str] = mapped_column(String(16))  # green/yellow/red/unknown/timeout/error
     blacklisted: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 0/1/None
     company_name: Mapped[str | None] = mapped_column(Text, nullable=True)
-    source: Mapped[str | None] = mapped_column(String(64), nullable=True)  # manual/scheduled/single/api:<key_id>
+    source: Mapped[str | None] = mapped_column(String(64), nullable=True)  # manual/scheduled/single/app/api:<key_id>
+    run_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+
+
+class Run(Base):
+    """Один прогон проверки всего списка (ручной или плановый)."""
+    __tablename__ = "runs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, server_default=func.now(), index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    trigger: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(32), default="running", server_default=text("'running'"))
+    total: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    checked: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    attention: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    blacklisted: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    started_by: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ApiKey(Base):
@@ -129,12 +145,27 @@ def list_companies(active_only: bool = True) -> list[dict]:
         if active_only:
             q = q.where(Company.active.is_(True))
         companies = [_company_dict(c) for c in s.scalars(q)]
+        if not companies:
+            return companies
+        # Последняя проверка каждой компании одним запросом (вместо N запросов)
+        last_ids = (
+            select(func.max(Check.id))
+            .where(Check.inn.in_([c["inn"] for c in companies]))
+            .group_by(Check.inn)
+        )
+        last = {ch.inn: _check_dict(ch) for ch in s.scalars(select(Check).where(Check.id.in_(last_ids)))}
         for c in companies:
-            last = s.scalars(
-                select(Check).where(Check.inn == c["inn"]).order_by(Check.id.desc()).limit(1)
-            ).first()
-            c["last_check"] = _check_dict(last) if last else None
+            c["last_check"] = last.get(c["inn"])
         return companies
+
+
+def rename_company(inn: str, name: str | None) -> bool:
+    with Session(get_engine()) as s, s.begin():
+        c = s.get(Company, inn)
+        if c is None:
+            return False
+        c.name = (name or "").strip() or None
+        return True
 
 
 # ---------- checks ----------
@@ -143,6 +174,7 @@ def _check_dict(ch: Check) -> dict:
     return {
         "id": ch.id, "inn": ch.inn, "checked_at": ch.checked_at, "raw_response": ch.raw_response,
         "color": ch.color, "blacklisted": ch.blacklisted, "company_name": ch.company_name,
+        "source": ch.source, "run_id": ch.run_id,
     }
 
 
@@ -156,13 +188,93 @@ def get_last_successful_check(inn: str) -> dict | None:
 
 
 def save_check(inn: str, raw_response: str | None, color: str, blacklisted: int | None,
-               company_name: str | None, source: str | None = None) -> dict:
+               company_name: str | None, source: str | None = None, run_id: int | None = None) -> dict:
     with Session(get_engine()) as s, s.begin():
         ch = Check(inn=inn, raw_response=raw_response, color=color, blacklisted=blacklisted,
-                   company_name=company_name, checked_at=utcnow(), source=source)
+                   company_name=company_name, checked_at=utcnow(), source=source, run_id=run_id)
         s.add(ch)
         s.flush()
+        if run_id is not None:
+            s.execute(update(Run).where(Run.id == run_id).values(checked=Run.checked + 1))
         return _check_dict(ch)
+
+
+def get_previous_successful(inn: str, before_id: int) -> dict | None:
+    """Последняя успешная проверка компании до проверки before_id (для сравнения в отчётах)."""
+    with Session(get_engine()) as s:
+        ch = s.scalars(
+            select(Check).where(Check.inn == inn, Check.id < before_id, Check.color.in_(SUCCESS_COLORS))
+            .order_by(Check.id.desc()).limit(1)
+        ).first()
+        return _check_dict(ch) if ch else None
+
+
+def checks_between(since: datetime, until: datetime, inn: str | None = None) -> list[dict]:
+    """Все проверки за период (UTC, naive), старые сначала."""
+    with Session(get_engine()) as s:
+        q = select(Check).where(Check.checked_at >= since, Check.checked_at < until)
+        if inn:
+            q = q.where(Check.inn == inn)
+        return [_check_dict(c) for c in s.scalars(q.order_by(Check.id))]
+
+
+def checks_of_run(run_id: int) -> list[dict]:
+    with Session(get_engine()) as s:
+        return [_check_dict(c) for c in s.scalars(select(Check).where(Check.run_id == run_id).order_by(Check.id))]
+
+
+def company_names() -> dict[str, str | None]:
+    with Session(get_engine()) as s:
+        return {c.inn: c.name for c in s.scalars(select(Company))}
+
+
+# ---------- runs ----------
+
+def _run_dict(r: Run) -> dict:
+    return {"id": r.id, "started_at": r.started_at, "finished_at": r.finished_at, "trigger": r.trigger,
+            "status": r.status, "total": r.total, "checked": r.checked, "attention": r.attention,
+            "blacklisted": r.blacklisted, "started_by": r.started_by}
+
+
+def create_run(trigger: str, total: int, started_by: str | None = None) -> dict:
+    with Session(get_engine()) as s, s.begin():
+        r = Run(trigger=trigger, total=total, started_by=started_by, started_at=utcnow(), status="running")
+        s.add(r)
+        s.flush()
+        return _run_dict(r)
+
+
+def finish_run(run_id: int, status: str, attention: int = 0, blacklisted: int = 0) -> None:
+    with Session(get_engine()) as s, s.begin():
+        r = s.get(Run, run_id)
+        if r:
+            r.status, r.finished_at, r.attention, r.blacklisted = status, utcnow(), attention, blacklisted
+
+
+def get_run(run_id: int) -> dict | None:
+    with Session(get_engine()) as s:
+        r = s.get(Run, run_id)
+        return _run_dict(r) if r else None
+
+
+def list_runs(limit: int = 30, offset: int = 0) -> list[dict]:
+    with Session(get_engine()) as s:
+        q = select(Run).order_by(Run.id.desc()).limit(limit).offset(offset)
+        return [_run_dict(r) for r in s.scalars(q)]
+
+
+def current_run() -> dict | None:
+    with Session(get_engine()) as s:
+        r = s.scalars(select(Run).where(Run.status == "running").order_by(Run.id.desc()).limit(1)).first()
+        return _run_dict(r) if r else None
+
+
+def close_stale_runs(minutes: int = 90) -> None:
+    """Пометить зависшие прогоны (например, после перезапуска сервиса) как прерванные."""
+    edge = utcnow() - timedelta(minutes=minutes)
+    with Session(get_engine()) as s, s.begin():
+        s.execute(update(Run).where(Run.status == "running", Run.started_at < edge)
+                  .values(status="interrupted", finished_at=utcnow()))
 
 
 def get_history(inn: str, limit: int = 10) -> list[dict]:

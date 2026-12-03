@@ -1,11 +1,13 @@
 """Команды Telegram-бота (aiogram 3)."""
 import logging
+import os
 import re
 from html import escape
+from urllib.parse import urljoin
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject, CommandStart
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 
 from app import config, db, reporter, schedule, service
 from app.parser import INN_RE, parse_inn_list
@@ -18,6 +20,7 @@ ANON_ADMIN_BOT_ID = 1087968824  # GroupAnonymousBot
 HELP_TEXT = (
     "🚦 <b>Бот мониторинга контрагентов</b>\n"
     f"Ежедневно проверяет компании через @{config.SVETOFOR_BOT} и присылает отчёт в группу.\n\n"
+    "📱 /app — приложение управления: компании, расписание, отчёты в Excel\n\n"
     "<b>Команды (доступны всем участникам группы):</b>\n"
     "/add &lt;ИНН&gt; [Название] — добавить компанию. Можно прислать сразу список: "
     "каждая компания с новой строки\n"
@@ -88,6 +91,25 @@ DENY_VIEW = "⛔ Нет доступа. Бот работает только в 
 @router.message(Command("help"))
 async def cmd_help(message: Message):
     await message.answer(HELP_TEXT)
+
+
+@router.message(Command("app", "menu"))
+async def cmd_app(message: Message, bot: Bot):
+    origin = os.environ.get("APP_ORIGIN")
+    if not origin:
+        return await message.answer("⚠️ Приложение не настроено: не задан APP_ORIGIN.")
+    me = await bot.me()
+    if message.chat.type == "private":
+        if not await is_viewer(message, bot):
+            return await message.answer(DENY_VIEW)
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="📱 Открыть приложение", web_app=WebAppInfo(url=urljoin(origin, "/app")))]])
+        return await message.answer("Управление мониторингом: компании, расписание, отчёты.", reply_markup=kb)
+    # В группах Telegram не разрешает web_app-кнопки — даём ссылку на Mini App бота
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="📱 Открыть приложение", url=f"https://t.me/{me.username}?startapp=app")]])
+    await message.answer("Приложение откроется в Telegram. Если ссылка не сработала — откройте чат с ботом "
+                         f"@{me.username} и нажмите кнопку «Приложение» слева от поля ввода.", reply_markup=kb)
 
 
 @router.message(Command("chatid"))

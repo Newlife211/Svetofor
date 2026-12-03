@@ -1,4 +1,5 @@
 """FastAPI-приложение: вебхук Telegram-бота, эндпоинты для планировщика и управления."""
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -6,7 +7,7 @@ from urllib.parse import urljoin
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from app import config
@@ -17,8 +18,28 @@ from app import db, reporter, service  # noqa: E402
 from app.external_api import admin_router as api_keys_router, router as api_v1_router  # noqa: E402
 from app.parser import INN_RE  # noqa: E402
 from app.telegram_bot import close_bot, get_bot, get_dispatcher  # noqa: E402
+from app.webapp import page_router as webapp_page_router, router as webapp_router  # noqa: E402
 
 logger = logging.getLogger("main")
+
+SCHEDULER_INTERVAL = int(os.environ.get("SCHEDULER_INTERVAL_SECONDS", "60"))
+
+
+async def _scheduler_loop() -> None:
+    """Встроенный планировщик: раз в минуту проверяет, не наступило ли время автопроверки.
+
+    Внешний cron (POST /api/tick) можно оставить: слот занимается атомарно, двойного запуска не будет.
+    Отключить: INTERNAL_SCHEDULER=0 (например, если платформа усыпляет сервис и нужен только внешний cron).
+    """
+    await asyncio.sleep(15)
+    while True:
+        try:
+            res = await service.tick()
+            if res.get("status") == "started":
+                logger.info("Встроенный планировщик запустил проверку: %s", res.get("slot"))
+        except Exception:  # noqa: BLE001
+            logger.exception("Ошибка встроенного планировщика")
+        await asyncio.sleep(SCHEDULER_INTERVAL)
 
 
 @asynccontextmanager
@@ -31,8 +52,19 @@ async def lifespan(_: FastAPI):
         logger.warning("TELEGRAM_GROUP_ID не задан — отчёты будут отправляться в чат, где вызвана команда")
     if not config.CRON_API_KEY:
         logger.warning("CRON_API_KEY не задан — служебные эндпоинты недоступны")
+    scheduler = None
+    if config.DATABASE_URL:
+        try:
+            await db.run(db.close_stale_runs)
+        except Exception:  # noqa: BLE001
+            logger.warning("Не удалось закрыть зависшие прогоны (миграции ещё не применены?)")
+        if os.environ.get("INTERNAL_SCHEDULER", "1") != "0":
+            scheduler = asyncio.create_task(_scheduler_loop())
+            logger.info("Встроенный планировщик включён (каждые %s с)", SCHEDULER_INTERVAL)
     logger.info("Сервис мониторинга запущен")
     yield
+    if scheduler:
+        scheduler.cancel()
     await close_bot()
 
 
@@ -48,6 +80,8 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=False,
 
 app.include_router(api_v1_router)
 app.include_router(api_keys_router)
+app.include_router(webapp_router)
+app.include_router(webapp_page_router)
 
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 
@@ -57,8 +91,11 @@ def require_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Ke
         raise HTTPException(status_code=401, detail="Неверный или отсутствующий X-API-Key")
 
 
-@app.get("/", summary="Корень")
-def root():
+@app.get("/", summary="Корень", description="Браузер (в т.ч. Telegram Mini App) перенаправляется на /app; программные клиенты получают JSON-статус.")
+def root(request: Request):
+    if "text/html" in request.headers.get("accept", ""):
+        query = request.url.query
+        return RedirectResponse(url="/app" + ("?" + query if query else ""), status_code=307)
     return {"status": "ok", "service": "svetofor_monitor"}
 
 
@@ -122,11 +159,14 @@ async def setup_webhook():
     origin = os.environ.get("APP_ORIGIN")
     if not origin:
         raise HTTPException(status_code=500, detail="APP_ORIGIN не задан")
-    from aiogram.types import BotCommand
+    from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
     url = urljoin(origin, "/telegram/webhook")
     await bot.set_webhook(url, secret_token=config.WEBHOOK_SECRET, allowed_updates=["message", "callback_query"],
                           drop_pending_updates=True)
+    app_url = urljoin(origin, "/app")
+    await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="Приложение", web_app=WebAppInfo(url=app_url)))
     await bot.set_my_commands([
+        BotCommand(command="app", description="Открыть приложение управления"),
         BotCommand(command="list", description="Список компаний и статусы"),
         BotCommand(command="add", description="Добавить компанию: /add ИНН Название"),
         BotCommand(command="remove", description="Убрать компанию: /remove ИНН"),
@@ -143,7 +183,7 @@ async def setup_webhook():
     ])
     info = await bot.get_webhook_info()
     logger.info("Вебхук зарегистрирован: %s", url)
-    return {"ok": True, "url": info.url, "pending_update_count": info.pending_update_count}
+    return {"ok": True, "url": info.url, "app_url": app_url, "pending_update_count": info.pending_update_count}
 
 
 # ---------- Планировщик ----------

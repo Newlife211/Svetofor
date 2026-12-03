@@ -28,9 +28,13 @@ async def get_check_time() -> str:
     return ", ".join(sch["times"])
 
 
-async def run_check(trigger: str = "manual", requested_chat: int | None = None) -> dict:
+async def run_check(trigger: str = "manual", requested_chat: int | None = None,
+                    started_by: str | None = None) -> dict:
     """Полный цикл: проверить все активные компании и отправить отчёт."""
     chat = report_chat(requested_chat)
+    run_id: int | None = None
+    run_status = "error"
+    items: list[dict] = []
     if not await db.run(db.try_acquire_run_lock):
         logger.info("Проверка уже выполняется — пропуск (%s)", trigger)
         if requested_chat:
@@ -53,15 +57,14 @@ async def run_check(trigger: str = "manual", requested_chat: int | None = None) 
         for c in companies:
             prev_map[c["inn"]] = await db.run(db.get_last_successful_check, c["inn"])
 
+        run_id = (await db.run(db.create_run, trigger, len(companies), started_by))["id"]
         approx = max(1, round(len(companies) * (config.PAUSE_BETWEEN + 8) / 60))
         await send(chat, f"🔎 Начинаю проверку {len(companies)} компаний через @{config.SVETOFOR_BOT} "
                          f"(≈{approx} мин)…")
 
-        items: list[dict] = []
-
         async def on_result(res: CheckResult) -> None:
             saved = await db.run(db.save_check, res.inn, res.raw_response, res.color,
-                                 res.blacklisted, res.company_name, trigger)
+                                 res.blacklisted, res.company_name, trigger, run_id)
             if res.company_name:
                 await db.run(db.update_company_name_if_empty, res.inn, res.company_name)
             prev = prev_map.get(res.inn)
@@ -91,17 +94,49 @@ async def run_check(trigger: str = "manual", requested_chat: int | None = None) 
 
         await send_report(chat, items, trigger)
         logger.info("Проверка завершена: %s компаний", len(items))
+        run_status = "ok" if len(items) == len(companies) else "partial"
         return {
             "status": "ok",
+            "run_id": run_id,
             "checked": len(items),
             "attention": sum(1 for i in items if reporter.needs_attention(i)),
         }
     finally:
+        if run_id is not None:
+            try:
+                await db.run(db.finish_run, run_id, run_status,
+                             sum(1 for i in items if reporter.needs_attention(i)),
+                             sum(1 for i in items if i["blacklisted"] == 1))
+            except Exception:  # noqa: BLE001
+                logger.exception("Не удалось закрыть прогон %s", run_id)
         await db.run(db.release_run_lock)
 
 
+REPORT_MODES = ("full", "changes", "summary")
+
+
+def get_report_mode() -> str:
+    """full — все компании; changes — только с изменениями/требующие внимания; summary — только сводка."""
+    mode = db.get_setting("report_mode", "full")
+    return mode if mode in REPORT_MODES else "full"
+
+
+def _has_changes(item: dict) -> bool:
+    return reporter.needs_attention(item) or any(
+        c not in ("Нет изменений",) for c in item.get("changes", []))
+
+
 async def send_report(chat: int | None, items: list[dict], trigger: str) -> None:
-    blocks = [reporter.header(len(items), trigger)] + [reporter.company_block(i) for i in items]
+    mode = await db.run(get_report_mode)
+    if mode == "full":
+        shown = items
+    elif mode == "changes":
+        shown = [i for i in items if _has_changes(i)]
+    else:
+        shown = []
+    blocks = [reporter.header(len(items), trigger)] + [reporter.company_block(i) for i in shown]
+    if mode == "changes" and not shown:
+        blocks.append("✅ Изменений по сравнению с прошлой проверкой нет.")
     await send_blocks(chat, blocks)
     for item in items:
         if item["blacklisted"] == 1:
@@ -171,6 +206,14 @@ async def check_single(inn: str, chat: int | None) -> dict:
 
 class CheckBusy(Exception):
     pass
+
+
+async def check_in_background(inn: str, source: str = "app") -> None:
+    """Разовая проверка без сообщений в чат (для Mini App: результат появится в истории)."""
+    try:
+        await check_for_api(inn, source, wait_seconds=600)
+    except Exception:  # noqa: BLE001
+        logger.exception("Фоновая проверка %s не удалась", inn)
 
 
 async def check_for_api(inn: str, source: str, wait_seconds: int = 90) -> dict:
