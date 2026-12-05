@@ -360,6 +360,26 @@ def get_check(check_id: int) -> dict | None:
         return _check_dict(ch) if ch else None
 
 
+def list_checks(limit: int = 30, offset: int = 0, query: str = "") -> list[dict]:
+    """Все проверки, новые сначала. query — часть ИНН или названия компании."""
+    with Session(get_engine()) as s:
+        q = select(Check, Company.name).outerjoin(Company, Company.inn == Check.inn)
+        query = (query or "").strip()
+        if query:
+            if query.isdigit():
+                q = q.where(Check.inn.startswith(query))
+            else:
+                like = f"%{query}%"
+                q = q.where(Check.company_name.ilike(like) | Company.name.ilike(like))
+        q = q.order_by(Check.id.desc()).limit(limit).offset(offset)
+        out = []
+        for ch, own_name in s.execute(q):
+            d = _check_dict(ch)
+            d["name"] = ch.company_name or own_name
+            out.append(d)
+        return out
+
+
 # ---------- API-ключи внешних сервисов ----------
 import hashlib as _hashlib
 import secrets as _secrets
