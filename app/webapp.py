@@ -136,6 +136,10 @@ def check_out(ch: dict | None, full: bool = False) -> dict | None:
     return out
 
 
+def history_item(c: dict) -> dict:
+    return {**check_out(c), "name": c.get("name") or c.get("company_name")}
+
+
 def run_out(r: dict | None) -> dict | None:
     if not r:
         return None
@@ -221,6 +225,7 @@ def _dashboard() -> dict:
         "user_client_configured": config.USER_CLIENT_CONFIGURED,
         "group_configured": config.GROUP_ID is not None,
         "report_mode": service.get_report_mode(),
+        "recent_checks": [history_item(c) for c in db.list_checks(5)],
     }
 
 
@@ -318,6 +323,12 @@ async def company_check(inn: str, user: dict = Depends(app_user)):
     service.spawn(service.check_in_background(inn, "app"))
     return {"status": "started", "after_id": last[0]["id"] if last else 0,
             "queued": await db.run(db.is_running)}
+
+
+@router.get("/checks", summary="История всех проверок (новые сначала)")
+async def checks_history(offset: int = Query(0, ge=0), limit: int = Query(30, ge=1, le=100),
+                         q: str = Query("", max_length=100), _: dict = Depends(app_user)):
+    return [history_item(c) for c in await db.run(db.list_checks, limit, offset, q)]
 
 
 @router.get("/checks/{check_id}", summary="Полный ответ по одной проверке")

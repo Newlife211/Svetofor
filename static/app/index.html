@@ -41,7 +41,7 @@ h2{font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;c
 .small{font-size:13px}
 .right{margin-left:auto;text-align:right}
 .chev{color:var(--hint);font-size:18px;margin-left:4px}
-.dot{width:12px;height:12px;border-radius:50%;flex:none;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 18%,transparent)}
+.dot{display:inline-block;vertical-align:-1px;width:12px;height:12px;border-radius:50%;flex:none;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 18%,transparent)}
 .c-green{color:var(--green)}.c-yellow{color:var(--yellow)}.c-red{color:var(--red)}.c-unknown,.c-never{color:var(--grey)}.c-timeout,.c-error{color:var(--blue)}
 .bg-green{background:var(--green)}.bg-yellow{background:var(--yellow)}.bg-red{background:var(--red)}.bg-unknown,.bg-never{background:var(--grey)}.bg-timeout,.bg-error{background:var(--blue)}
 .badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:20px;background:var(--soft);color:var(--accent);vertical-align:middle;white-space:nowrap}
@@ -141,7 +141,7 @@ if (params.get("key")) sessionStorage.setItem("sv_key", params.get("key"));
 const IN_TG = !!(tg && tg.initData);
 
 const S = { tab: "home", stack: [], me: null, dash: null, companies: null, filter: "all", q: "",
-  sched: null, draft: null, runs: null, keys: null, card: {}, run: {}, poll: null, checking: {}, quick: null, quickInput: "" };
+  sched: null, draft: null, runs: null, keys: null, card: {}, run: {}, poll: null, checking: {}, quick: null, quickInput: "", hist: null };
 
 const COLORS = { green: "Зелёный", yellow: "Жёлтый", red: "Красный", unknown: "Не определён",
   timeout: "Нет ответа", error: "Ошибка", never: "Не проверялась" };
@@ -241,7 +241,7 @@ async function pollTick() {
   try {
     if (S.dash && S.dash.running) {
       const cur = await api("/run/current");
-      if (!cur.running) { toast("Проверка завершена — отчёт отправлен в группу", "ok"); await refreshAll(); }
+      if (!cur.running) { toast("Проверка завершена — отчёт отправлен в группу", "ok"); S.hist = null; await refreshAll(); }
       else { S.dash.current_run = cur.run; if (!S.stack.length && S.tab === "home" && document.activeElement.tagName !== "INPUT") rerender(); }
     }
     for (const inn of Object.keys(S.checking)) {
@@ -249,6 +249,7 @@ async function pollTick() {
       if (card.history.length && card.history[0].id > S.checking[inn]) {
         delete S.checking[inn]; S.card[inn] = card; S.companies = null; S.dash = null;
         if (S.quick && S.quick.inn === inn) S.quick.status = "done";
+        S.hist = null;
         toast("Проверка " + inn + " готова", "ok"); rerender();
       } else if (S.quick && S.quick.inn === inn && S.quick.status === "checking" && Date.now() - S.quick.started > 11 * 60000) {
         delete S.checking[inn]; S.quick.status = "failed"; rerender();
@@ -261,6 +262,13 @@ async function refreshAll() { S.dash = await api("/dashboard"); S.companies = nu
 
 // ---------- экраны ----------
 const VIEWS = {};
+
+// Строка истории проверок: кто/как проверял и результат
+const SOURCES = { app: "из приложения", single: "/inn в группе", manual: "проверка списка", scheduled: "по расписанию" };
+const srcLabel = (s) => !s ? "" : s.startsWith("api") ? "через API" : SOURCES[s] || s;
+const historyRow = (c) => `<div class="row tap" data-act="openCheck" data-arg="${c.id}">${dot(c.color)}<div class="grow">
+  <div class="title">${esc(c.name || "ИНН " + c.inn)} ${blBadge(c.blacklisted)}</div>
+  <div class="muted">${c.inn} · ${COLORS[c.color] || c.color} · ${fmtShort(c.checked_at)}${c.source ? " · " + esc(srcLabel(c.source)) : ""}</div></div><span class="chev">›</span></div>`;
 
 // Кнопки «Скачать» и «Поделиться» для одной проверки
 const reportActs = (checkId) => `<div class="acts">
@@ -331,7 +339,6 @@ VIEWS.home = {
         <div class="grow"><div class="title">${esc(a.name || "ИНН " + a.inn)}</div><div class="muted">${a.reasons.map(esc).join(" · ")}</div></div><span class="chev">›</span></div>`).join("")}
         ${d.attention.length > 8 ? `<div class="row tap" data-act="filterGo" data-arg="attention"><span class="link">Показать все</span></div>` : ""}</div>`
       : d.total ? `<h2>Требуют внимания</h2><div class="card pad"><span class="c-green">✓</span> Всё спокойно: красных, изменений и записей в списках ЦБ нет.</div>` : "";
-    const lr = d.last_run;
     return `<h1>${name ? "Здравствуйте, " + name : "Светофор Монитор"}</h1>${warns}${hero}${quickBlock()}
       ${d.blacklisted ? `<div class="alert">🛑 <b>${plural(d.blacklisted, "компания найдена", "компании найдены", "компаний найдено")} в чёрных списках ЦБ</b> (115-ФЗ / 550-П). <button class="link" data-act="filterGo" data-arg="bl">Показать</button></div>` : ""}
       <div class="stats">
@@ -347,9 +354,10 @@ VIEWS.home = {
       <div class="card pad"><div style="display:flex;justify-content:space-between"><span>Использовано в этом месяце</span><b>${q.used} / ${q.quota}</b></div>
         <div class="progress"><div style="width:${qPct}%;${qPct > 85 ? "background:var(--red)" : ""}"></div></div>
         <div class="muted mt">При текущем расписании ≈ ${est} запросов в месяц${est > q.quota ? ' — <b class="c-red">больше лимита</b>' : ""}.</div></div>
-      ${lr ? `<h2>Последняя проверка</h2><div class="card"><div class="row tap" data-act="openRun" data-arg="${lr.id}">
-        <div class="grow"><div class="title">${fmtDT(lr.started_at)} <span class="muted">${esc(TRIG[lr.trigger] || lr.trigger)}</span></div>
-        <div class="muted">${lr.checked} из ${lr.total} · внимание: ${lr.attention}${lr.blacklisted ? " · 🛑 ЦБ: " + lr.blacklisted : ""}</div></div><span class="chev">›</span></div></div>` : ""}`;
+      <h2>История проверок</h2>
+      ${(d.recent_checks || []).length ? `<div class="card">${d.recent_checks.map(historyRow).join("")}
+        <div class="row tap" data-act="openHistory"><span class="link grow">Вся история проверок</span><span class="chev">›</span></div></div>`
+        : `<div class="card pad muted">Проверок пока не было. Введите ИНН выше или запустите проверку списка.</div>`}`;
   },
   mount() {
     const i = $("#quickInn"); if (!i) return;
@@ -447,6 +455,32 @@ VIEWS.company = {
   },
   async load(inn) { S.card[inn] = await api("/companies/" + inn); rerender(); },
 };
+
+VIEWS.history = {
+  missing: () => !S.hist,
+  html() {
+    const h = S.hist;
+    return `<h1>История проверок</h1>
+      <div class="search"><span class="muted">🔍</span><input id="hq" placeholder="Название или ИНН" value="${esc(h ? h.q : "")}" autocomplete="off">${h && h.q ? '<button class="link" data-act="histClear">✕</button>' : ""}</div>
+      ${!h || !h.items ? skel(6) : h.items.length ? `<div class="card">${h.items.map(historyRow).join("")}
+        ${h.done ? "" : '<div class="row tap" data-act="histMore"><span class="link">Показать ещё</span></div>'}</div>
+        <div class="muted small" style="margin:8px 16px">Все проверки: из приложения, командой /inn, проверки списка, по расписанию и через API.</div>`
+        : `<div class="empty"><div class="ico">🔎</div>${h.q ? "Ничего не найдено" : "Проверок пока не было"}</div>`}`;
+  },
+  mount() {
+    const i = $("#hq"); if (!i) return;
+    let t; i.addEventListener("input", (e) => { clearTimeout(t); const v = e.target.value; t = setTimeout(() => histSearch(v), 350); });
+  },
+  async load() { S.hist = S.hist || { q: "" }; await histSearch(S.hist.q, true); },
+};
+async function histSearch(q, keepFocus) {
+  S.hist = { q, items: S.hist && S.hist.q === q ? S.hist.items : null, done: false };
+  const items = await api("/checks?limit=30&q=" + encodeURIComponent(q));
+  S.hist = { q, items, done: items.length < 30 };
+  const had = document.activeElement && document.activeElement.id === "hq";
+  rerender();
+  if (had) { const n = $("#hq"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
+}
 
 VIEWS.schedule = {
   missing: () => !S.draft,
@@ -609,6 +643,11 @@ const ACT = {
     } catch (e) { showErr(e); }
   },
   quickClose() { S.quick = null; S.quickInput = ""; rerender(); },
+  sheetToCompany(inn) { closeSheet(); push("company", inn); },
+  openHistory() { S.hist = null; push("history"); },
+  histClear() { histSearch(""); },
+  async histMore() { const h = S.hist; const more = await api(`/checks?limit=30&offset=${h.items.length}&q=${encodeURIComponent(h.q)}`);
+    h.items = h.items.concat(more); h.done = more.length < 30; rerender(); },
   quickToggle() { if (S.quick) { S.quick.open = !S.quick.open; haptic("light"); rerender(); } },
   async shareCheck(id) {
     let r;
@@ -657,9 +696,11 @@ const ACT = {
   },
   async openCheck(id) {
     try { const c = await api("/checks/" + id);
-      sheet(`<h3>${dot(c.color)} ${COLORS[c.color] || c.color}</h3><div class="muted" style="margin:-6px 4px 10px">${fmtDT(c.checked_at)} МСК · ЦБ: ${c.blacklisted === 1 ? '<b class="c-red">НАЙДЕНА</b>' : c.blacklisted === 0 ? "не найдена" : "—"}</div>
+      sheet(`<h3 style="margin-bottom:4px">${esc(c.company_name || "ИНН " + c.inn)}</h3>
+        <div class="muted" style="margin:0 4px 10px">${dot(c.color)} ${COLORS[c.color] || c.color} · ИНН ${c.inn} · ${fmtDT(c.checked_at)} МСК · ЦБ: ${c.blacklisted === 1 ? '<b class="c-red">НАЙДЕНА</b>' : c.blacklisted === 0 ? "не найдена" : "—"}${c.source ? " · " + esc(srcLabel(c.source)) : ""}</div>
         <div class="card"><pre class="raw" style="max-height:55vh">${esc(c.raw_response || "Ответ не сохранён (нет ответа от бота)")}</pre></div>
-        ${c.raw_response ? reportActs(c.id) : ""}`);
+        ${c.raw_response ? reportActs(c.id) : ""}
+        <div class="mt"><button class="btn sec sm" style="width:100%" data-act="sheetToCompany" data-arg="${c.inn}">Карточка компании и вся её история ›</button></div>`);
     } catch (e) { showErr(e); }
   },
   // --- расписание ---
