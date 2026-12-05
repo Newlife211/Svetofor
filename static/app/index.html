@@ -70,6 +70,9 @@ h2{font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;c
 .hero .progress{background:color-mix(in srgb,var(--btn-text) 25%,transparent)}.hero .progress>div{background:var(--btn-text)}
 .progress.ind>div{width:35%;animation:ind 1.3s ease-in-out infinite}
 @keyframes ind{0%{margin-left:-35%}100%{margin-left:100%}}
+.acts{display:flex;gap:8px;margin-top:12px}.acts>*{flex:1}
+.expander{display:flex;align-items:center;justify-content:space-between;width:100%;border:0;background:var(--soft);color:var(--accent);border-radius:12px;padding:11px 14px;font-weight:600;cursor:pointer;margin-top:12px}
+.expander+.raw-wrap{margin-top:8px;border-radius:12px;background:var(--bg)}
 .qbox{display:flex;gap:8px}.qbox input{flex:1;min-width:0;font-size:17px;letter-spacing:.5px}
 .warn{background:color-mix(in srgb,var(--yellow) 16%,var(--card));border-radius:var(--r);padding:12px 14px;font-size:14px;margin-bottom:10px}
 .alert{background:color-mix(in srgb,var(--red) 12%,var(--card));border-radius:var(--r);padding:12px 14px;font-size:14px;margin-bottom:10px;color:var(--text)}
@@ -259,6 +262,11 @@ async function refreshAll() { S.dash = await api("/dashboard"); S.companies = nu
 // ---------- экраны ----------
 const VIEWS = {};
 
+// Кнопки «Скачать» и «Поделиться» для одной проверки
+const reportActs = (checkId) => `<div class="acts">
+  <button class="btn sec sm" data-act="download" data-arg='${esc(JSON.stringify({ kind: "check", check_id: checkId }))}'>📥 Скачать</button>
+  <button class="btn sec sm" data-act="shareCheck" data-arg="${checkId}">↗️ Поделиться</button></div>`;
+
 // Быстрая проверка одного ИНН на главном экране
 function quickBlock() {
   const q = S.quick;
@@ -287,6 +295,9 @@ function quickBlock() {
       ${full && full.risk_level ? `<dt>Уровень риска</dt><dd>${esc(full.risk_level)}</dd>` : ""}
       ${full && full.main_risk ? `<dt>Главный риск</dt><dd>${esc(full.main_risk)}</dd>` : ""}
     </dl>${full && full.affiliates_warning ? `<div class="warn mt" style="margin-bottom:0">${esc(full.affiliates_warning)}</div>` : ""}`}
+    ${full && full.raw_response ? `<button class="expander" data-act="quickToggle">📄 Подробный отчёт <span>${q.open ? "▴" : "▾"}</span></button>
+      ${q.open ? `<div class="raw-wrap"><pre class="raw" style="max-height:none">${esc(full.raw_response)}</pre></div>` : ""}` : ""}
+    ${failed ? "" : reportActs(h.id)}
     ${card.in_monitoring
       ? `<div class="mt"><span class="badge green">✓ уже в вашем списке</span></div>
          <div class="btns mt"><button class="btn sec" data-act="openCompany" data-arg="${card.inn}">Подробнее</button><button class="btn sec" data-act="quickClose">Готово</button></div>`
@@ -417,7 +428,7 @@ VIEWS.company = {
       <div class="muted" style="margin:0 4px 12px">ИНН <span class="copy" data-act="copy" data-arg="${d.inn}">${d.inn}</span> ·
         ${d.in_monitoring ? '<span class="badge green">в мониторинге</span>' : '<span class="badge grey">не в мониторинге</span>'}</div>
       ${l && l.blacklisted === 1 ? `<div class="alert">🛑 <b>ВНИМАНИЕ!</b> Компания найдена в чёрных списках ЦБ.</div>` : ""}
-      <div class="card pad">${status}${info}</div>
+      <div class="card pad">${status}${info}${l && !["timeout", "error"].includes(l.color) ? reportActs(l.id) : ""}</div>
       <div class="btns mt">
         <button class="btn" data-act="checkOne" data-arg="${d.inn}" ${checking ? "disabled" : ""}>${checking ? "⏳ Проверяется…" : "🔄 Проверить сейчас"}</button>
         ${d.in_monitoring ? "" : `<button class="btn sec" data-act="quickAdd" data-arg="${d.inn}">➕ В мониторинг</button>`}
@@ -598,6 +609,28 @@ const ACT = {
     } catch (e) { showErr(e); }
   },
   quickClose() { S.quick = null; S.quickInput = ""; rerender(); },
+  quickToggle() { if (S.quick) { S.quick.open = !S.quick.open; haptic("light"); rerender(); } },
+  async shareCheck(id) {
+    let r;
+    try { r = await api(`/checks/${id}/share`, { method: "POST" }); } catch (e) { return showErr(e); }
+    const canNative = !!navigator.share;
+    sheet(`<h3>Поделиться отчётом</h3>
+      <div class="muted mb">Получатель увидит отчёт по проверке и ссылку на сервис «Светофор Монитор». Доступ к приложению ему не нужен.</div>
+      <div class="card">
+        <div class="row tap" id="shTg"><span style="font-size:22px">💬</span><div class="grow"><div class="title">Отправить в Telegram</div><div class="muted">Выберите чат или контакт</div></div></div>
+        <div class="row tap" id="shLink"><span style="font-size:22px">🔗</span><div class="grow"><div class="title">Скопировать ссылку</div><div class="muted">Для почты, WhatsApp и других мессенджеров</div></div></div>
+        <div class="row tap" id="shText"><span style="font-size:22px">📋</span><div class="grow"><div class="title">Скопировать текст со ссылкой</div><div class="muted">Краткий итог проверки + ссылки</div></div></div>
+        ${canNative ? `<div class="row tap" id="shNative"><span style="font-size:22px">📤</span><div class="grow"><div class="title">Другие приложения</div></div></div>` : ""}
+        <div class="row tap" id="shOpen"><span style="font-size:22px">👁</span><div class="grow"><div class="title">Посмотреть, что увидит получатель</div></div></div>
+      </div>
+      <div class="muted small" style="margin:10px 4px 0">Ссылку может открыть любой, у кого она есть.</div>`, (o) => {
+      $("#shTg", o).onclick = () => { closeSheet(); IN_TG && tgVer("6.1") ? tg.openTelegramLink(r.telegram_share_url) : window.open(r.telegram_share_url); };
+      $("#shLink", o).onclick = () => { copy(r.url); };
+      $("#shText", o).onclick = () => { copy(r.text); };
+      if (canNative) $("#shNative", o).onclick = () => { navigator.share({ title: "Отчёт о проверке контрагента", text: r.text }).catch(() => {}); };
+      $("#shOpen", o).onclick = () => { IN_TG ? tg.openLink(r.url) : window.open(r.url); };
+    });
+  },
   async checkOne(inn) {
     const left = S.dash ? S.dash.quota.left : null;
     if (!(await confirmDlg(`Проверить ИНН ${inn} сейчас?${left !== null ? ` Израсходуется 1 запрос (осталось ${left}).` : ""}`))) return;
@@ -625,7 +658,8 @@ const ACT = {
   async openCheck(id) {
     try { const c = await api("/checks/" + id);
       sheet(`<h3>${dot(c.color)} ${COLORS[c.color] || c.color}</h3><div class="muted" style="margin:-6px 4px 10px">${fmtDT(c.checked_at)} МСК · ЦБ: ${c.blacklisted === 1 ? '<b class="c-red">НАЙДЕНА</b>' : c.blacklisted === 0 ? "не найдена" : "—"}</div>
-        <div class="card"><pre class="raw" style="max-height:60vh">${esc(c.raw_response || "Ответ не сохранён (нет ответа от бота)")}</pre></div>`);
+        <div class="card"><pre class="raw" style="max-height:55vh">${esc(c.raw_response || "Ответ не сохранён (нет ответа от бота)")}</pre></div>
+        ${c.raw_response ? reportActs(c.id) : ""}`);
     } catch (e) { showErr(e); }
   },
   // --- расписание ---

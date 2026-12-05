@@ -16,10 +16,10 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl, quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
-from app import config, db, export, reporter, schedule, service
+from app import config, db, export, reporter, schedule, service, share
 from app.parser import INN_RE, extract_details, parse_inn_list
 
 logger = logging.getLogger("webapp")
@@ -328,6 +328,25 @@ async def check_detail(check_id: int, _: dict = Depends(app_user)):
     return check_out(ch, full=True)
 
 
+def _share_base(request: Request) -> str:
+    return (os.environ.get("APP_ORIGIN") or str(request.base_url)).rstrip("/")
+
+
+@router.post("/checks/{check_id}/share", summary="Публичная ссылка на отчёт по проверке")
+async def check_share(check_id: int, request: Request, user: dict = Depends(app_user)):
+    ch = await db.run(db.get_check, check_id)
+    if not ch:
+        raise HTTPException(404, "Проверка не найдена")
+    token = await db.run(share.make_token, check_id)
+    url = f"{_share_base(request)}/r/{token}"
+    svc = await share.service_url()
+    text = share.share_text(ch, url, svc)
+    text_no_url = "\n".join(l for l in text.splitlines() if not l.startswith("Подробный отчёт:"))
+    logger.info("Mini App: %s поделился проверкой %s (ИНН %s)", who(user), check_id, ch["inn"])
+    return {"url": url, "text": text, "telegram_share_url": share.telegram_share_url(url, text_no_url),
+            "service_url": svc}
+
+
 # ---------- проверка всего списка ----------
 
 
@@ -427,9 +446,10 @@ async def run_detail(run_id: int, _: dict = Depends(app_user)):
 
 
 class ExportIn(BaseModel):
-    kind: str = Field(..., description="current | run | period | company")
+    kind: str = Field(..., description="current | run | period | company | check")
     fmt: str = Field("xlsx", description="xlsx | csv")
     run_id: int | None = None
+    check_id: int | None = None
     inn: str | None = None
     date_from: str | None = Field(None, description="ГГГГ-ММ-ДД (МСК)")
     date_to: str | None = Field(None, description="ГГГГ-ММ-ДД (МСК), включительно")
@@ -448,6 +468,8 @@ def _validate_export(p: ExportIn) -> ExportIn:
         raise HTTPException(422, "Формат: xlsx или csv")
     if p.kind == "run" and not p.run_id:
         raise HTTPException(422, "Укажите run_id")
+    if p.kind == "check" and not p.check_id:
+        raise HTTPException(422, "Укажите check_id")
     if p.kind == "company":
         p.inn = _inn(p.inn or "")
     if p.kind == "period":
@@ -456,8 +478,8 @@ def _validate_export(p: ExportIn) -> ExportIn:
             raise HTTPException(422, "Дата окончания раньше даты начала")
         if (b - a).days > 366:
             raise HTTPException(422, "Период не больше года")
-    if p.kind not in ("current", "run", "period", "company"):
-        raise HTTPException(422, "kind: current, run, period или company")
+    if p.kind not in ("current", "run", "period", "company", "check"):
+        raise HTTPException(422, "kind: current, run, period, company или check")
     return p
 
 
@@ -476,6 +498,14 @@ def build_export(p: ExportIn) -> tuple[bytes, str, str]:
         kind = "плановая" if r["trigger"] == "scheduled" else "ручная"
         title = f"Проверка №{r['id']} от {when} МСК ({kind})"
         base = f"svetofor_proverka_{r['id']}_{reporter.to_msk(r['started_at'])[:10].replace('.', '-')}"
+    elif p.kind == "check":
+        ch = db.get_check(p.check_id)
+        if not ch:
+            raise HTTPException(404, "Проверка не найдена")
+        checks = [ch]
+        when = reporter.to_msk(ch["checked_at"])
+        title = f"Проверка ИНН {ch['inn']} от {when} МСК"
+        base = f"svetofor_{ch['inn']}_{when[:10].replace('.', '-')}"
     elif p.kind == "period":
         since = _msk_day_to_utc(p.date_from)
         until = _msk_day_to_utc(p.date_to) + timedelta(days=1)
@@ -592,6 +622,21 @@ async def keys_revoke(key_id: int, user: dict = Depends(admin_only)):
         raise HTTPException(404, "Ключ не найден или уже отозван")
     logger.info("Mini App: %s отозвал API-ключ id=%s", who(user), key_id)
     return {"ok": True}
+
+
+# ---------- публичный отчёт по ссылке ----------
+
+
+@page_router.get("/r/{token}")
+async def shared_report(token: str):
+    check_id = await db.run(share.parse_token, token)
+    ch = await db.run(db.get_check, check_id) if check_id else None
+    if not ch:
+        return HTMLResponse("<!DOCTYPE html><meta charset=utf-8><title>Отчёт не найден</title>"
+                            "<p style='font:16px sans-serif;padding:24px'>Ссылка на отчёт недействительна "
+                            "или отчёт удалён.</p>", status_code=404)
+    html = share.render_page(ch, await share.service_url())
+    return HTMLResponse(html, headers={"Cache-Control": "private, max-age=300", "X-Robots-Tag": "noindex"})
 
 
 # ---------- страница приложения ----------
