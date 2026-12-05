@@ -97,6 +97,12 @@ async def check_inns(
     )
     async with client:
         me = await client.get_me()
+        if me.is_bot:
+            raise UserClientNotConfigured(
+                "TELEGRAM_SESSION_STRING выдана для бота @%s, а нужна сессия личного аккаунта с подпиской "
+                "«Светофора». Сгенерируйте её заново командой python scripts/generate_session.py, "
+                "указав номер телефона, а не токен бота." % (me.username or me.id)
+            )
         logger.info("User-клиент подключён как id=%s", me.id)
         bot_chat = await client.get_chat(config.SVETOFOR_BOT)
         chat_id = bot_chat.id
